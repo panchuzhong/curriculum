@@ -105,6 +105,9 @@ router.put('/:id', validateUpdateStudent, handle, (req, res) => {
     Object.entries(req.body).filter(([k, v]) => allowed.includes(k) && v !== undefined)
   );
   const { classIds } = req.body;
+  if (Object.keys(safeUpdates).length === 0 && classIds === undefined) {
+    return res.status(400).json({ error: 'No valid fields' });
+  }
   // Field updates and class-link rebuild commit or roll back together
   db.transaction(() => {
     if (Object.keys(safeUpdates).length > 0) {

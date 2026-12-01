@@ -28,7 +28,7 @@ export default function ClassList() {
     const gen = ++fetchGenRef.current;
     setLoading(true);
     setLoadError('');
-    api.getClasses()
+    return api.getClasses()
       .then(list => {
         if (gen !== fetchGenRef.current) return;
         setClasses(list);
@@ -44,7 +44,10 @@ export default function ClassList() {
 
   const cancelExpand = useCallback(() => setExpandedId(null), []);
 
-  useEffect(() => { refreshClasses(); }, []);
+  useEffect(() => {
+    refreshClasses();
+    return () => { fetchGenRef.current++; };
+  }, [refreshClasses]);
 
   async function handleCreate(form) {
     if (saving) return;
@@ -52,7 +55,7 @@ export default function ClassList() {
     try {
       await api.createClass(form);
       setShowNew(false);
-      refreshClasses();
+      await refreshClasses();
     } catch (e) { toast(e.message || '创建失败'); }
     finally { setSaving(false); }
   }
@@ -63,7 +66,7 @@ export default function ClassList() {
     try {
       await api.updateClass(expandedId, form);
       setExpandedId(null);
-      refreshClasses();
+      await refreshClasses();
     } catch (e) { toast(e.message || '更新失败'); }
     finally { setSaving(false); }
   }
@@ -76,7 +79,7 @@ export default function ClassList() {
     try {
       await api.deleteClass(id);
       setExpandedId(null);
-      refreshClasses();
+      await refreshClasses();
     } catch (e) { toast(e.message || '删除失败'); }
     finally { setSaving(false); }
   }

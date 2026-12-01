@@ -55,4 +55,15 @@ describe('trust proxy', () => {
     // ::ffff:127.0.0.1, so this one is 429 too and the test fails.
     expect((await attempt('198.51.100.7')).status).toBe(401);
   }, 30_000);
+
+  it('only trusts loopback peers on the immediate hop so direct callers cannot spoof X-Forwarded-For', () => {
+    const trustFn = app.get('trust proxy');
+    expect(typeof trustFn).toBe('function');
+    expect(trustFn('127.0.0.1', 0)).toBe(true);
+    expect(trustFn('::1', 0)).toBe(true);
+    expect(trustFn('::ffff:127.0.0.1', 0)).toBe(true);
+    expect(trustFn('127.0.0.1', 1)).toBe(false);
+    expect(trustFn('203.0.113.5', 0)).toBe(false);
+    expect(trustFn('10.0.0.2', 0)).toBe(false);
+  });
 });

@@ -106,17 +106,18 @@ test('另一标签页换账号后重新拉取节假日，不再沿用旧账号�
 // ── 报表：Home 键和「本月」一样能触发重试 ───────────────────────────
 test('报表失败后按 Home 键也会重新请求', async ({ authenticatedPage: page }) => {
   await page.route('**/api/classes', route => route.fulfill({ json: [cls] }));
-  let monthCalls = 0;
+  let failNextMonth = false;
   await page.route('**/api/schedules/summary?**', route => {
-    const start = new URL(route.request().url()).searchParams.get('start')!;
-    // 只让「月报」那一发失败：首次进入页面是周报，切到月报才是第二次请求。
-    if (start.endsWith('-01')) {
-      monthCalls++;
-      if (monthCalls === 1) return route.fulfill({ status: 500, json: { error: 'down' } });
+    // 只让点击「月报」后的第一发失败（不依赖 start.endsWith('-01')，周一恰逢月初 1 号时周报也会命中）。
+    if (failNextMonth) {
+      failNextMonth = false;
+      return route.fulfill({ status: 500, json: { error: 'down' } });
     }
     return route.fulfill({ json: { byClass: [], byMonth: [] } });
   });
   await page.goto('/reports');
+  await expect(page.getByText('该时段无排课记录')).toBeVisible();
+  failNextMonth = true;
   await page.getByRole('button', { name: '月报' }).click();
   await expect(page.getByRole('alert')).toContainText('报表加载失败');
   await page.keyboard.press('Home');

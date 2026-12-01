@@ -47,17 +47,26 @@ function BarChart({ data, maxVal }) {
   const max = maxVal || Math.max(...data.map(d => d.value), 1);
   return (
     <div className="space-y-2">
-      {data.map(item => (
-        <div key={item.key ?? item.label} className="flex items-center gap-2">
-          <div className="w-12 sm:w-20 text-xs sm:text-sm text-right text-gray-600 dark:text-gray-400 truncate">{item.label}</div>
-          <div className="flex-1 bg-gray-200 dark:bg-gray-700 rounded h-6 overflow-hidden">
-            <div className="h-full rounded flex items-center pl-2 text-[10px] sm:text-xs text-white font-medium whitespace-nowrap"
-              style={{ width: `${Math.max((item.value / max) * 100, 2)}%`, backgroundColor: item.color || '#3b82f6' }}>
-              {item.value > 0 && item.display}
+      {data.map(item => {
+        const pct = Math.max((item.value / max) * 100, 2);
+        const inside = pct >= 55;
+        return (
+          <div key={item.key ?? item.label} className="flex items-center gap-2">
+            <div className="w-12 sm:w-20 text-xs sm:text-sm text-right text-gray-600 dark:text-gray-400 truncate">{item.label}</div>
+            <div className="flex-1 bg-gray-200 dark:bg-gray-700 rounded h-6 overflow-hidden flex items-center">
+              <div className="h-full rounded flex items-center pl-2 text-[10px] sm:text-xs text-white font-medium whitespace-nowrap shrink-0"
+                style={{ width: `${pct}%`, backgroundColor: item.color || '#3b82f6' }}>
+                {inside && item.value > 0 && item.display}
+              </div>
+              {!inside && item.value > 0 && (
+                <span className="pl-2 text-[10px] sm:text-xs text-gray-700 dark:text-gray-200 font-medium whitespace-nowrap truncate">
+                  {item.display}
+                </span>
+              )}
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -86,7 +95,13 @@ export default function Reports() {
   const [retryTick, setRetryTick] = useState(0);
   const retry = useCallback(() => setRetryTick(n => n + 1), []);
 
-  useEffect(() => { api.getClasses().then(setClasses).catch(e => toast(e.message || '加载班级失败')); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    api.getClasses()
+      .then(list => { if (!cancelled) setClasses(list); })
+      .catch(e => { if (!cancelled) toast(e.message || '加载班级失败'); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const gen = ++fetchGenRef.current;
@@ -215,9 +230,10 @@ export default function Reports() {
   const { totalCount, totalHours, totalRevenue, subjectData, gradeData, classData, monthData } = useMemo(() => {
     if (!summary) return { totalCount: 0, totalHours: 0, totalRevenue: 0, subjectData: [], gradeData: [], classData: [], monthData: [] };
 
-    const filteredByClass = filterClassId
-      ? summary.byClass.filter(b => b.classId === +filterClassId)
-      : summary.byClass;
+    // Server already filters summary by filterClassId; re-filtering client-side
+    // would desync cards/classData from byMonth when an invalid custom range
+    // skips fetching.
+    const filteredByClass = summary.byClass;
 
     const totalCount = filteredByClass.reduce((s, b) => s + b.count, 0);
     const totalHours = filteredByClass.reduce((s, b) => s + b.hours, 0);
@@ -292,7 +308,7 @@ export default function Reports() {
     });
 
     return { totalCount, totalHours, totalRevenue, subjectData, gradeData, classData, monthData };
-  }, [summary, filterClassId, classMap, dark]);
+  }, [summary, classMap, dark]);
 
   // 越界的一步 stepWeek 直接不走；按钮还亮着的话点下去毫无反应，和卡死了没区别。
   const canStepWeek = (delta) => isUsableDate(addDays(weekStart, delta * 7));

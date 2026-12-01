@@ -16,10 +16,10 @@ export const validateRegister = [
     .bail().isAlphanumeric().withMessage(USERNAME_MSG)
     .isLength({ min: 3, max: 20 }).withMessage(USERNAME_MSG),
   body('password').isString().withMessage(PASSWORD_MIN_MSG)
-    .bail().isLength({ min: 8, max: 128 }).withMessage(PASSWORD_MIN_MSG)
+    .bail().isLength({ min: 8 }).withMessage(PASSWORD_MIN_MSG)
     .bail().custom(value => Buffer.byteLength(value, 'utf8') <= 72).withMessage(PASSWORD_BYTES_MSG),
   body('name').isString().withMessage(NAME_MSG)
-    .bail().notEmpty().withMessage(NAME_MSG)
+    .bail().trim().notEmpty().withMessage(NAME_MSG)
     .isLength({ max: 100 }).withMessage(NAME_MSG),
 ];
 
@@ -34,12 +34,12 @@ export const validateChangePassword = [
   body('oldPassword').isString().withMessage('旧密码不能为空')
     .bail().notEmpty().withMessage('旧密码不能为空'),
   body('newPassword').isString().withMessage(NEW_PASSWORD_MIN_MSG)
-    .bail().isLength({ min: 8, max: 128 }).withMessage(NEW_PASSWORD_MIN_MSG)
+    .bail().isLength({ min: 8 }).withMessage(NEW_PASSWORD_MIN_MSG)
     .bail().custom(value => Buffer.byteLength(value, 'utf8') <= 72).withMessage(PASSWORD_BYTES_MSG),
 ];
 
 export const validateUpdateSubjects = [
   body('subjects').isArray({ max: 100 }).withMessage('subjects 必须是数组且最多100项'),
   body('subjects.*').isString().withMessage('每项科目须为1-20个字符')
-    .bail().isLength({ min: 1, max: 20 }).withMessage('每项科目须为1-20个字符'),
+    .bail().trim().isLength({ min: 1, max: 20 }).withMessage('每项科目须为1-20个字符'),
 ];

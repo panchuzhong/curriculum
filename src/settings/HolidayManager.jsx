@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import ErrorState from '../components/ErrorState';
 import useRemoteData from '../hooks/useRemoteData';
 import { api } from '../api';
-import { BUILT_IN_HOLIDAYS as HOLIDAY_DATES, BUILT_IN_WORKDAYS as WORKDAY_DATES, HOLIDAY_NAMES, refreshHolidays } from '../utils/holidays';
+import { BUILT_IN_HOLIDAYS as HOLIDAY_DATES, BUILT_IN_WORKDAYS as WORKDAY_DATES, HOLIDAY_NAMES, refreshHolidays, syncDbHolidays } from '../utils/holidays';
 import { DATE_MIN, DATE_MAX } from '../utils/constants';
 import { isUsableDate, DATE_INVALID_HINT, YEAR_MIN, YEAR_MAX } from '../utils/date';
 import { useToast } from '../components/ToastProvider';
@@ -23,6 +23,7 @@ export const BUILT_IN_HOLIDAYS = Object.fromEntries(
 export default function HolidayManager() {
   const toast = useToast();
   const { data: holidays, loading, error, reload } = useRemoteData(api.getHolidays);
+  useEffect(() => { if (holidays) syncDbHolidays(holidays); }, [holidays]);
   const [year, setYear] = useState(new Date().getFullYear());
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({ date: '', type: 'holiday', name: '' });

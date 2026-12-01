@@ -219,6 +219,17 @@ describe('Audit log', () => {
     expect(rows[0]).toMatchObject({ name: '张三', classIds: [classId], phone: '13800000000' });
     await request(app).put(`/api/students/${student.id}`).set(auth(token)).send({ phone: '', birthDate: null }).expect(200);
   });
+
+  it('rejects empty PUT body with 400 No valid fields and writes no audit log', async () => {
+    const { logAudit } = await import('../services/audit.js');
+    const { body: student } = await request(app).post('/api/students').set(auth(token))
+      .send({ name: '张三' }).expect(200);
+    logAudit.mockClear();
+    const res = await request(app).put(`/api/students/${student.id}`).set(auth(token)).send({});
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('No valid fields');
+    expect(logAudit).not.toHaveBeenCalled();
+  });
 });
 
 describe('Data isolation', () => {

@@ -67,4 +67,26 @@ describe('puppeteer browser singleton', () => {
     // SIGTERM handlers call this; an unhandled rejection here blocks shutdown.
     await expect(m.closeBrowser()).resolves.toBeUndefined();
   });
+
+  it('a delayed launch failure does not clear a newer replacement browserPromise', async () => {
+    vi.resetModules();
+    launches = { count: 0, all: [] };
+    const puppeteer = (await import('puppeteer')).default;
+    let rejectFirst;
+    puppeteer.launch.mockImplementationOnce(() => new Promise((_, rej) => { rejectFirst = rej; }));
+    const m = await import('../services/browser.js');
+
+    const failed = m.getBrowser();
+    const closing = m.closeBrowser(); // resets browserPromise to null while first launch is still pending
+    const live = await m.getBrowser(); // starts second healthy launch
+
+    rejectFirst(new Error('first launch died late'));
+    await expect(failed).rejects.toThrow('first launch died late');
+    await closing;
+
+    // The late rejection from the first launch must not have nulled the second launch's promise.
+    const again = await m.getBrowser();
+    expect(again).toBe(live);
+    expect(launches.count).toBe(1);
+  });
 });

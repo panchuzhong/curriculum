@@ -131,7 +131,16 @@ export default function useSwipeNavigation({
 
     function onEnd() {
       if (rafId) return;                    // momentum in flight; not our gesture
-      if (!locked) { velocity = 0; settle(); return; }
+      if (!locked) {
+        velocity = 0;
+        if (Math.abs(offsetCells) >= 0.005) {
+          const nearest = Math.max(-BUFFER, Math.min(BUFFER, Math.round(offsetCells)));
+          easeTo(nearest, 180, settle);
+          return;
+        }
+        settle();
+        return;
+      }
       // A gesture broken off by a second finger keeps its drag but no momentum.
       const v0 = cancelled ? 0 : calcVelocity();
 

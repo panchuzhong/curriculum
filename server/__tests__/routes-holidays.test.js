@@ -269,8 +269,8 @@ describe('改节假日时不会撞上自己那一行', () => {
 
 // /api/holidays/:year 的报错说的是"4位年份"，校验就得真的只认 4 位。
 describe('GET /api/holidays/:year 的年份格式', () => {
-  it.each(['5', '20261', '', 'abcd', '202'])('%s 被拒', async (year) => {
-    const res = await request(app).get(`/api/holidays/${year || 'x'}`).set(auth(token));
+  it.each(['5', '20261', '202a', 'abcd', '202'])('%s 被拒', async (year) => {
+    const res = await request(app).get(`/api/holidays/${year}`).set(auth(token));
     expect(res.status).toBe(400);
   });
 

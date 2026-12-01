@@ -214,6 +214,25 @@ describe('Cross-teacher authorization', () => {
     const res = await request(app).delete(`/api/classes/${classId}/pricing/${all[0].id}`).set(auth(t2));
     expect(res.status).toBe(404);
   });
+
+  it('PUT and DELETE return the same Class not found error whether pricingId exists or not', async () => {
+    const { body: all } = await request(app).get(`/api/classes/${classId}/pricing`).set(auth(token));
+    const { token: t2 } = await makeUser(drizzleDb, 'user2');
+
+    const putExisting = await request(app).put(`/api/classes/${classId}/pricing/${all[0].id}`).set(auth(t2)).send({ unitPrice: 100 });
+    const putMissing = await request(app).put(`/api/classes/${classId}/pricing/999999`).set(auth(t2)).send({ unitPrice: 100 });
+    expect(putExisting.status).toBe(404);
+    expect(putMissing.status).toBe(404);
+    expect(putExisting.body).toEqual(putMissing.body);
+    expect(putExisting.body.error).toBe('Class not found');
+
+    const delExisting = await request(app).delete(`/api/classes/${classId}/pricing/${all[0].id}`).set(auth(t2));
+    const delMissing = await request(app).delete(`/api/classes/${classId}/pricing/999999`).set(auth(t2));
+    expect(delExisting.status).toBe(404);
+    expect(delMissing.status).toBe(404);
+    expect(delExisting.body).toEqual(delMissing.body);
+    expect(delExisting.body.error).toBe('Class not found');
+  });
 });
 
 describe('Cross-class scoping', () => {

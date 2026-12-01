@@ -41,6 +41,25 @@ it('manages users from outside the project with a relative DB_PATH', async () =>
     expect(db.prepare('SELECT COUNT(*) AS n FROM teachers').get().n).toBe(0);
     expect(db.prepare('SELECT COUNT(*) AS n FROM pricing_tiers').get().n).toBe(0);
     expect(db.pragma('foreign_key_check')).toEqual([]);
+
+    // Leading-dash passwords (including Node CLI flags like --eval=... / --version)
+    // must be hashed literally as passwords, never parsed as Node options; pipe
+    // characters in teacher names must not corrupt `info` field parsing.
+    const flagPw = '--eval=console.log("PWNED")';
+    const regFlag = run(['register', 'flaguser', 'A|B 老师', flagPw]);
+    expect(regFlag.status).toBe(0);
+    expect(regFlag.stdout).not.toContain('PWNED');
+    const flagUser = db.prepare('SELECT * FROM teachers WHERE username = ?').get('flaguser');
+    expect(bcrypt.compareSync(flagPw, flagUser.password_hash)).toBe(true);
+    const infoOut = run(['info', String(flagUser.id)]).stdout;
+    expect(infoOut).toContain('Name      : A|B 老师');
+    expect(infoOut).toContain(`API Key   : ${flagUser.api_key_hint}`);
+
+    const verReset = run(['reset-pw', '--version', String(flagUser.id)]);
+    expect(verReset.status).toBe(0);
+    const afterReset = db.prepare('SELECT * FROM teachers WHERE id = ?').get(flagUser.id);
+    expect(afterReset.password_hash.startsWith('$2')).toBe(true);
+    expect(bcrypt.compareSync('--version', afterReset.password_hash)).toBe(true);
   } finally {
     if (seed.open) seed.close();
     db?.close();

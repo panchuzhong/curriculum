@@ -12,6 +12,15 @@ import { toLocalDateStr, shiftDate, conflictContextRange, toMin, resolveRange, t
 import { clearReportCache, getReportCache, setReportCache } from '../services/report-cache.js';
 import { students as studentsTable } from '../db/schema.js';
 
+function parseUtcDate(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+function formatUtcDate(d) {
+  return `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+
 // 「这一天在不在该教师的某个学期里」。filterBySemesters、批量创建的 dates 模式、
 // 批量位移的挪出学期检查问的都是这一句，只能有一份：将来修一处（比如坏掉的学期行）
 // 而漏了另两处，挪之前和挪之后的学期判断就会互相打架。
@@ -22,9 +31,11 @@ function semesterMembership(db, teacherId) {
   // 看得见、改得了。
   const teacherSemesters = getTeacherSemesters(db, teacherId)
     .filter(sem => isValidDate(sem.startDate) && isValidDate(sem.endDate));
+  const semestersOf = (date) => teacherSemesters.filter(sem => date >= sem.startDate && date <= sem.endDate);
   return {
     hasSemesters: teacherSemesters.length > 0,
-    inSemester: (date) => teacherSemesters.some(sem => date >= sem.startDate && date <= sem.endDate),
+    inSemester: (date) => semestersOf(date).length > 0,
+    semestersOf,
   };
 }
 
@@ -141,7 +152,7 @@ function locationUpdatesFor(updates, existing) {
 }
 
 function dateSpanDays(start, end) {
-  return Math.round((new Date(end + 'T00:00:00') - new Date(start + 'T00:00:00')) / 86400000);
+  return Math.round((parseUtcDate(end) - parseUtcDate(start)) / 86400000);
 }
 
 function validateRange(start, end, { maxDays } = {}) {
@@ -286,8 +297,6 @@ router.post('/batch', validateBatchCreate, handle, (req, res) => {
 
     const today = toLocalDateStr(new Date());
     const semesterStart = today > semester.startDate ? today : semester.startDate;
-    const current = new Date(semesterStart + 'T00:00:00');
-    const end = new Date(semester.endDate + 'T00:00:00');
 
     // 排课日期在这一分支是从学期行推算的，dates.* 那套校验管不到。旧服务端
     // 收下的越界学期在原地升级的库里仍然存在，按它批量排课会写出一批所有
@@ -300,6 +309,9 @@ router.post('/batch', validateBatchCreate, handle, (req, res) => {
       return res.status(400).json({ error: `学期起止日期越界${DATE_RANGE_SUFFIX}，请先修正该学期` });
     }
 
+    const current = parseUtcDate(semesterStart);
+    const end = parseUtcDate(semester.endDate);
+
     // Semester dates carry no span cap, and the walk below is synchronous:
     // a typo'd millennium-long semester would block the event loop for seconds.
     // Real semesters are well under two years.
@@ -310,11 +322,11 @@ router.post('/batch', validateBatchCreate, handle, (req, res) => {
     const { isOffDay, uncoveredYears: findUncoveredYears } = loadHolidayCalendar(req.teacherId);
 
     while (current <= end) {
-      const dateStr = toLocalDateStr(current);
-      if (current.getDay() === weekday && !isOffDay(dateStr)) {
+      const dateStr = formatUtcDate(current);
+      if (current.getUTCDay() === weekday && !isOffDay(dateStr)) {
         targetDates.push(dateStr);
       }
-      current.setDate(current.getDate() + 1);
+      current.setUTCDate(current.getUTCDate() + 1);
     }
 
     // Semester mode advertises "skips holidays automatically". For a year with
@@ -484,10 +496,14 @@ router.put('/batch', validateBatchUpdate, handle, (req, res) => {
   // （filterBySemesters 的同一条豁免，README 也这么写），拿学期去拦它们，等于用
   // 一句「不在当前学期内」解释一批压根没在学期内的课。
   if (dayShift !== undefined && semesterOnly !== false && candidates.length > 0) {
-    const { hasSemesters, inSemester } = semesterMembership(drizzleDb, req.teacherId);
+    const { hasSemesters, semestersOf } = semesterMembership(drizzleDb, req.teacherId);
     if (hasSemesters) {
-      const leaving = candidates.filter(c => inSemester(c.date) && !inSemester(shiftDate(c.date, dayShift)))
-        .sort((a, b) => a.date.localeCompare(b.date));
+      const leaving = candidates.filter(c => {
+        const src = semestersOf(c.date);
+        if (src.length === 0) return false;
+        const dstIds = new Set(semestersOf(shiftDate(c.date, dayShift)).map(s => s.id));
+        return !src.some(s => dstIds.has(s.id));
+      }).sort((a, b) => a.date.localeCompare(b.date));
       if (leaving.length > 0) {
         // 不能只说「设成 false 就能挪」：它不只关掉这一道，还关掉上面那道跨学期过滤，
         // 照做会把这次本被排除的学期外的课也一起挪了。把全部后果说清，由调用方决定。
@@ -633,7 +649,7 @@ router.put('/batch', validateBatchUpdate, handle, (req, res) => {
             .set({ ...locationUpdatesFor(safeUpdates, t), ...(targets && { date: t.target }) })
             .where(eq(schedules.id, t.id)).run();
         }
-      })();
+      }).immediate();
     }
   } catch (e) {
     // Batch-updating several rows to the same start time on the same date
@@ -684,11 +700,11 @@ router.delete('/batch', validateBatchDelete, handle, (req, res) => {
     let semesterFiltered = sr.filtered;
 
     const toDelete = candidates.map(s => s.id);
-    if (!dryRun) {
+    if (!dryRun && toDelete.length > 0) {
       db.transaction(() => {
-        if (toDelete.length > 0) drizzleDb.delete(schedules).where(inArray(schedules.id, toDelete)).run();
-      })();
-      if (toDelete.length > 0) clearReportCache(req.teacherId);
+        drizzleDb.delete(schedules).where(inArray(schedules.id, toDelete)).run();
+      }).immediate();
+      clearReportCache(req.teacherId);
       logAudit({ teacherId: req.teacherId, action: 'BATCH_DELETE', tableName: 'schedules', after: { count: toDelete.length, ids: toDelete } });
     }
     const resp = { count: toDelete.length, ids: toDelete };
@@ -724,7 +740,7 @@ router.delete('/batch', validateBatchDelete, handle, (req, res) => {
     if (!dryRun) {
       db.transaction(() => {
         drizzleDb.delete(schedules).where(inArray(schedules.id, toDelete)).run();
-      })();
+      }).immediate();
       clearReportCache(req.teacherId);
       logAudit({
         teacherId: req.teacherId, action: 'BATCH_DELETE', tableName: 'schedules',
@@ -758,11 +774,11 @@ router.delete('/batch', validateBatchDelete, handle, (req, res) => {
     let semesterFiltered = sr.filtered;
 
     const toDelete = candidates.map(s => s.id);
-    if (!dryRun) {
+    if (!dryRun && toDelete.length > 0) {
       db.transaction(() => {
-        if (toDelete.length > 0) drizzleDb.delete(schedules).where(inArray(schedules.id, toDelete)).run();
-      })();
-      if (toDelete.length > 0) clearReportCache(req.teacherId);
+        drizzleDb.delete(schedules).where(inArray(schedules.id, toDelete)).run();
+      }).immediate();
+      clearReportCache(req.teacherId);
       logAudit({ teacherId: req.teacherId, action: 'BATCH_DELETE', tableName: 'schedules', after: { count: toDelete.length, ids: toDelete, start, end } });
     }
     const resp = { count: toDelete.length, ids: toDelete };
@@ -828,7 +844,7 @@ router.put('/:id', validateUpdateSchedule, handle, (req, res) => {
         throw err;
       }
       drizzleDb.update(schedules).set(updates).where(eq(schedules.id, +id)).run();
-    })();
+    }).immediate();
   } catch (e) {
     if (e.status === 409 || e.message?.includes('UNIQUE constraint')) {
       return res.status(409).json({ error: '该班级在此日期的同一时间已有排课' });
@@ -908,9 +924,9 @@ router.get('/summary', (req, res) => {
     byClassMap[s.classId].minutes += s.durationBilling;
     const p = matchPricing(s.classId, s.date);
     const cls = classMap[s.classId];
-    const unit = p?.unitPrice ?? cls?.unitPrice ?? 0;
-    const cnt = p?.studentCount ?? cls?.studentCount ?? 0;
-    const disc = p?.discountAmount ?? cls?.discountAmount ?? 0;
+    const unit = p ? p.unitPrice : (cls?.unitPrice ?? 0);
+    const cnt = p ? p.studentCount : (cls?.studentCount ?? 0);
+    const disc = p ? (p.discountAmount ?? 0) : (cls?.discountAmount ?? 0);
     if (!Number.isSafeInteger(s.durationBilling) || s.durationBilling < 0
       || !Number.isSafeInteger(cnt) || cnt < 1
       || !Number.isFinite(unit) || unit < 0 || !Number.isFinite(disc) || disc < 0) {
@@ -966,9 +982,9 @@ router.get('/summary', (req, res) => {
     byMonthMap[m].minutes += s.durationBilling;
     const p = matchPricing(s.classId, s.date);
     const cls = classMap[s.classId];
-    const unit = p?.unitPrice ?? cls?.unitPrice ?? 0;
-    const cnt = p?.studentCount ?? cls?.studentCount ?? 0;
-    const disc = p?.discountAmount ?? cls?.discountAmount ?? 0;
+    const unit = p ? p.unitPrice : (cls?.unitPrice ?? 0);
+    const cnt = p ? p.studentCount : (cls?.studentCount ?? 0);
+    const disc = p ? (p.discountAmount ?? 0) : (cls?.discountAmount ?? 0);
     byMonthMap[m].revenue += Math.max(0, unit * cnt - disc) * (s.durationBilling / 60);
   }
 
@@ -1026,9 +1042,9 @@ router.get('/export', (req, res) => {
         s.class?.name || '', s.class?.grade || '', s.class?.subject || '',
         s.startTime, s.endTime, s.durationBilling, s.locationName || '',
         s.class?.isCompetition ? '是' : '否',
-        p?.unitPrice ?? s.class?.unitPrice ?? '',
-        p?.studentCount ?? s.class?.studentCount ?? '',
-        p?.discountAmount ?? s.class?.discountAmount ?? '',
+        p ? p.unitPrice : (s.class?.unitPrice ?? ''),
+        p ? p.studentCount : (s.class?.studentCount ?? ''),
+        p ? (p.discountAmount ?? 0) : (s.class?.discountAmount ?? ''),
       ]);
     });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -1132,12 +1148,12 @@ router.get('/free-slots', (req, res) => {
     if (teacherClassIds.length === 0) {
       // All days are fully free
       const results = [];
-      const current = new Date(start + 'T00:00:00');
-      const endDate = new Date(end + 'T00:00:00');
+      const current = parseUtcDate(start);
+      const endDate = parseUtcDate(end);
       while (current <= endDate) {
         const slots = filterSlots([{ start: dStart, end: dEnd }]);
-        if (slots.length > 0) results.push({ date: toLocalDateStr(current), slots });
-        current.setDate(current.getDate() + 1);
+        if (slots.length > 0) results.push({ date: formatUtcDate(current), slots });
+        current.setUTCDate(current.getUTCDate() + 1);
       }
       return res.json(results);
     }
@@ -1150,14 +1166,14 @@ router.get('/free-slots', (req, res) => {
       (byDate[s.date] ??= []).push(s);
     }
     const results = [];
-    const current = new Date(start + 'T00:00:00');
-    const endDate = new Date(end + 'T00:00:00');
+    const current = parseUtcDate(start);
+    const endDate = parseUtcDate(end);
     while (current <= endDate) {
-      const dateStr = toLocalDateStr(current);
+      const dateStr = formatUtcDate(current);
       const relevant = [...(byDate[shiftDate(dateStr, -1)] || []), ...(byDate[dateStr] || [])];
       const slots = filterSlots(computeFreeSlots(relevant, dStart, dEnd, dateStr));
       if (slots.length > 0) results.push({ date: dateStr, slots });
-      current.setDate(current.getDate() + 1);
+      current.setUTCDate(current.getUTCDate() + 1);
     }
     return res.json(results);
   }

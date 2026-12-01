@@ -20,17 +20,20 @@ export default function ClassForm({ initial, onSubmit, onCancel, compact, action
   });
 
   useEffect(() => {
+    let cancelled = false;
     api.getProfile().then(p => {
+      if (cancelled) return;
       const subs = p.subjects || [];
       setSubjects(subs);
       // 下面每个 onChange 都用函数式更新：写成 {...form, x} 的话它闭包的是渲染那一刻的
       // form，学科恰好在那之后被这里填上、而用户在重渲前敲了一个字的话，
       // 那个展开会把 subject 又写回空。
-      if (!initial && subs.length > 0 && !form.subject) {
-        setForm(f => ({ ...f, subject: subs[0] }));
+      if (!initial && subs.length > 0) {
+        setForm(f => (f.subject ? f : { ...f, subject: subs[0] }));
       }
-    }).catch(e => toast(e.message || '加载学科失败'));
-    api.geocodeStatus().then(({ available }) => setGeocodeAvailable(available)).catch(() => {});
+    }).catch(e => { if (!cancelled) toast(e.message || '加载学科失败'); });
+    api.geocodeStatus().then(({ available }) => { if (!cancelled) setGeocodeAvailable(available); }).catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

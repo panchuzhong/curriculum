@@ -80,7 +80,11 @@ describe('geocodeAddress', () => {
   it.each([
     ['地址无法识别', { status: '0', info: 'ENGINE_RESPONSE_DATA_ERROR' }, '地址无法识别'],
     ['没有结果', { status: '1', geocodes: [] }, '未找到该地点的经纬度'],
-    ['key 配置错误', { status: '0', infocode: 'INVALID_USER_KEY' }, '服务配置错误'],
+    ['key 配置错误（字符串码）', { status: '0', infocode: 'INVALID_USER_KEY' }, '服务配置错误'],
+    ['key 配置错误（真实高德数字 infocode 10001）', { status: '0', infocode: '10001', info: 'INVALID_USER_KEY' }, '服务配置错误'],
+    ['日配额超限（真实高德数字 infocode 10003）', { status: '0', infocode: '10003', info: 'DAILY_QUERY_OVER_LIMIT' }, '服务配置错误'],
+    ['IP 白名单错误（真实高德数字 infocode 10005）', { status: '0', infocode: '10005', info: 'INVALID_USER_IP' }, '服务配置错误'],
+    ['原型属性名不误判为配置错误', { status: '0', infocode: 'toString', info: 'constructor' }, '未找到该地点的经纬度'],
   ])('%s 时仍返回 200 和一句说明，而不是抛错', async (_label, payload, expectedFragment) => {
     process.env.AMAP_KEY = 'test-key';
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => payload }));

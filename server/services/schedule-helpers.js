@@ -93,13 +93,25 @@ export function toCSV(rows) {
   ).join('\n');
 }
 
-// 画得出来的课：开始、结束时间都算得出分钟数。校验加上之前存进来的旧行（空时间、'10'、
-// '9点'）toMin 是 NaN：进了按天分组会把 groupEnd 写成 NaN、把真正重叠的课拆开叠画，进了
-// monthDayWindow 会吞掉早/晚课的时间窗延伸，进了周视图的时间轴会为一节画不出来的课撑开格子。
-// 只判非空不够——非空但解析不了的值照样是 NaN。周/月视图和两种出图都按它取课，
+const DRAWABLE_TIME_RE = /^\d{1,2}:\d{2}$/;
+function parseClockMin(t, maxHour = 23) {
+  if (typeof t !== 'string' || !DRAWABLE_TIME_RE.test(t)) return NaN;
+  const [h, m] = t.split(':').map(Number);
+  if (h < 0 || h > maxHour || m < 0 || m > 59) return NaN;
+  return h * 60 + m;
+}
+
+// 画得出来的课：开始、结束时间都是合法的钟表时间（兼容不补零的旧时分如 '9:00'，
+// 及结束时间 24:00-47:59 且跨度 < 24h）。校验加上之前或还原备份塞进来的非法串
+// （空时间、'1030'、'9点'、':'、'10000000:00'、'25:00' 作开始时间）必须挡在画图和
+// 冲突扫描之外，否则周图时间轴会爆内存、冲突/空闲时段会算出倒挂区间。
 // 前端 src/utils/schedule.js 同名函数同规则（data-consistency 钉着两边）。
 export function hasDrawableTimes(s) {
-  return [s.startTime, s.endTime].every(t => typeof t === 'string' && Number.isFinite(toMin(t)));
+  const sMin = parseClockMin(s.startTime, 23);
+  const eMin = parseClockMin(s.endTime, 47);
+  if (!Number.isFinite(sMin) || !Number.isFinite(eMin)) return false;
+  if (eMin >= 24 * 60) return eMin > sMin && eMin - sMin < 24 * 60;
+  return true;
 }
 
 export function duration(startTime, endTime) {
@@ -193,23 +205,20 @@ export function scheduleBounds(schedule) {
 }
 
 export function schedulesOverlap(a, b) {
-  const [aStart, aEnd] = scheduleBounds(a);
-  const [bStart, bEnd] = scheduleBounds(b);
-  // 零时长是空区间，和谁都不重叠（与 datedSpan 同规则）。只比 aStart < bEnd && bStart < aEnd
-  // 的话，夹在另一节课中间的零时长旧行会让保存报冲突，而标红和 GET /conflicts 都不认它。
-  return aStart !== aEnd && bStart !== bEnd && aStart < bEnd && bStart < aEnd;
+  const sa = datedSpan(a);
+  const sb = datedSpan(b);
+  // 零时长或非法时间不是有效占用区间，和谁都不重叠（与 datedSpan 同规则）。
+  return sa !== null && sb !== null && sa[0] < sb[1] && sb[0] < sa[1];
 }
 
 // 能按绝对时间参与比较的区间 [start, end]（分钟），否则 null：解析不了的行（校验加上之前
-// 存进来的 '2026-10-1'、'2026-10-01T00:00:00'、空时间）算出的 NaN 会把扫描从中切断；
-// '2026-10-1' 又会被当成一个真实的日子，而没有哪一列按这个写法取课，于是一节看得见的课
-// 会和一节看不见的课「冲突」。零时长是空区间，和谁都不重叠，也不占空闲时段——不排除的话
-// 冲突结果随输入顺序变，空闲时段会在那个点被切成两段。冲突扫描和空闲时段共用这一条，
+// 存进来的 '2026-10-1'、'2026-10-01T00:00:00'、空时间、越界时分）算出的 NaN 或倒挂区间
+// 会破坏扫描；零时长是空区间，和谁都不重叠，也不占空闲时段。冲突扫描和空闲时段共用这一条，
 // 前端 src/utils/schedule.js 的 datedConflictGroups 和这里一致（data-consistency 盯着）。
 export function datedSpan(s) {
-  if (!isCalendarDate(s.date)) return null;
+  if (!isCalendarDate(s.date) || !hasDrawableTimes(s)) return null;
   const [start, end] = scheduleBounds(s);
-  return Number.isFinite(start) && Number.isFinite(end) && start !== end ? [start, end] : null;
+  return Number.isFinite(start) && Number.isFinite(end) && end > start ? [start, end] : null;
 }
 
 // Unlike detectConflictGroups(), this accepts schedules from multiple dates

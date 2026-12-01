@@ -23,6 +23,8 @@ export default defineConfig({
     command: 'npm run dev',
     env: {
       ...process.env,
+      BASE: '/',
+      PORT: '8443',
       DB_PATH: process.env.DB_PATH || './data/e2e.db',
     },
     url: 'http://127.0.0.1:5174',

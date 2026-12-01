@@ -20,9 +20,15 @@ function useTouchTime() {
   useEffect(() => {
     const handler = () => { ref.current = Date.now(); };
     window.addEventListener('touchstart', handler, { passive: true });
-    return () => window.removeEventListener('touchstart', handler);
+    window.addEventListener('touchend', handler, { passive: true });
+    window.addEventListener('touchcancel', handler, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', handler);
+      window.removeEventListener('touchend', handler);
+      window.removeEventListener('touchcancel', handler);
+    };
   }, []);
-  return () => Date.now() - ref.current < 300;
+  return () => Date.now() - ref.current < 500;
 }
 
 function NowLine({ rowHeight, topGapHeight, firstLabelMin }) {

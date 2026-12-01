@@ -14,7 +14,7 @@ import { shortcutBlocked } from '../utils/keys';
 const COLLAPSE_THRESHOLD_MOBILE = 4;
 export const COLLAPSE_THRESHOLD_DESKTOP = 9;
 
-// 下面四个函数和 server/services/image-gen-yearly.js 里的同名函数必须完全一致，
+// 下面五个函数和 server/services/image-gen-yearly.js 里的同名函数必须完全一致，
 // 由 data-consistency 测试钉着：网页上的年度格子和导出的年度 PNG 不能
 // 对同一年给出不同的分类、分组或颜色。导出是为了给测试比对，别在别处引用。
 export function getCategory(cls) {
@@ -34,7 +34,7 @@ export function getGradeLevel(cat) {
 }
 
 export function groupByGrade(entries) {
-  const grouped = {};
+  const grouped = Object.create(null);
   entries.forEach(([cat, h]) => {
     const level = getGradeLevel(cat);
     if (!grouped[level]) grouped[level] = { hours: 0, dominantCat: cat, dominantH: 0 };
@@ -52,7 +52,13 @@ export function groupByGrade(entries) {
 export const FALLBACK_COLOR = 'hsl(0, 0%, 50%)';
 
 export function resolveColor(label, dominantCategory, dark) {
-  return getCategoryColor(label, dark) || getCategoryColor(dominantCategory, dark) || FALLBACK_COLOR;
+  return getCategoryColor(label, dark) || (dominantCategory && getCategoryColor(dominantCategory, dark)) || FALLBACK_COLOR;
+}
+
+export function resolveTextColor(color, dark) {
+  if (dark) return '#fff';
+  const match = typeof color === 'string' && color.match(/,\s*(\d+(?:\.\d+)?)%\)$/);
+  return match && Number(match[1]) >= 55 ? '#1a1a1a' : '#fff';
 }
 
 export default function YearlySchedule() {
@@ -144,11 +150,12 @@ export default function YearlySchedule() {
   const { byMonth, yearDisplayEntries, yearCategoryEntries, yearMaxHours, yearCondensed, yearTotalHours, yearDates, monthData } = useMemo(() => {
     const bm = {};
     for (let m = 0; m < 12; m++) bm[m] = { dates: new Set(), schedules: [] };
-    const yCat = {};
+    const yCat = Object.create(null);
     let yTotal = 0;
     const yDates = new Set();
     schedules.forEach(s => {
-      const m = parseInt(s.date.split('-')[1]) - 1;
+      const m = parseInt(s.date.split('-')[1], 10) - 1;
+      if (!bm[m]) return;
       // 班级信息直接用行内的 class：上面 reload 已经不再单独请求班级列表。
       const cls = s.class;
       bm[m].dates.add(s.date);
@@ -170,7 +177,7 @@ export default function YearlySchedule() {
     for (let m = 0; m < 12; m++) {
       const ms = bm[m].schedules;
       const totalHours = ms.reduce((sum, s) => sum + toHoursAbs(s.durationBilling), 0);
-      const byCategory = {};
+      const byCategory = Object.create(null);
       ms.forEach(s => {
         const cat = getCategory(s.class);
         if (!byCategory[cat]) byCategory[cat] = 0;
@@ -291,7 +298,7 @@ export default function YearlySchedule() {
                         const color = resolveColor(label, dominantCat, dark);
                         return (
                           <span key={label} className="inline-flex items-center px-1.5 py-0.5 rounded"
-                            style={{ backgroundColor: color, color: '#fff' }}>
+                            style={{ backgroundColor: color, color: resolveTextColor(color, dark) }}>
                             {label} {h.toFixed(1)}h
                           </span>
                         );

@@ -201,7 +201,7 @@ describe('GET /api/audit-log 的顺序', () => {
     const { auditLog } = await import('../db/schema.js');
     for (let i = 0; i < n; i++) {
       drizzleDb.insert(auditLog).values({
-        teacherId, timestamp: `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`,
+        teacherId, timestamp: new Date(Date.UTC(2026, 0, 1) + i * 60000).toISOString(),
         action: 'CREATE', tableName: 'classes', recordId: i,
       }).run();
     }
@@ -222,9 +222,10 @@ describe('GET /api/audit-log 的顺序', () => {
   });
 
   it('limit 有 500 的上限', async () => {
-    await seed(3);
+    await seed(505);
     const res = await request(app).get('/api/audit-log').query({ limit: 100000 }).set(auth(token));
     expect(res.status).toBe(200);
-    expect(res.body).toHaveLength(3);
+    expect(res.body).toHaveLength(500);
+    expect(res.body[0].recordId).toBe(504);
   });
 });

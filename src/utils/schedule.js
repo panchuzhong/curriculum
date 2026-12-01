@@ -11,13 +11,23 @@ export function toMin(t) {
   return h * 60 + m;
 }
 
-// 画得出来的课：开始、结束时间都算得出分钟数。校验加上之前存进来的旧行（空时间、'10'、
-// '9点'）toMin 是 NaN：进了按天分组会把 groupEnd 写成 NaN、把真正重叠的课拆开叠画，进了
-// monthDayWindow 会吞掉早/晚课的时间窗延伸，进了周视图的时间轴会为一节画不出来的课撑开格子。
-// 只判非空不够——非空但解析不了的值照样是 NaN。周/月视图和两种出图都按它取课，
-// 服务端 schedule-helpers.js 同名函数同规则（data-consistency 钉着两边）。
+const DRAWABLE_TIME_RE = /^\d{1,2}:\d{2}$/;
+function parseClockMin(t, maxHour = 23) {
+  if (typeof t !== 'string' || !DRAWABLE_TIME_RE.test(t)) return NaN;
+  const [h, m] = t.split(':').map(Number);
+  if (h < 0 || h > maxHour || m < 0 || m > 59) return NaN;
+  return h * 60 + m;
+}
+
+// 画得出来的课：开始、结束时间都是合法的钟表时间（兼容不补零的旧时分如 '9:00'，
+// 及结束时间 24:00-47:59 且跨度 < 24h）。服务端 schedule-helpers.js 同名函数同规则
+// （data-consistency 钉着两边）。
 export function hasDrawableTimes(s) {
-  return [s.startTime, s.endTime].every(t => typeof t === 'string' && Number.isFinite(toMin(t)));
+  const sMin = parseClockMin(s.startTime, 23);
+  const eMin = parseClockMin(s.endTime, 47);
+  if (!Number.isFinite(sMin) || !Number.isFinite(eMin)) return false;
+  if (eMin >= 24 * 60) return eMin > sMin && eMin - sMin < 24 * 60;
+  return true;
 }
 
 export function duration(startTime, endTime) {
@@ -117,11 +127,10 @@ function scheduleBounds(schedule) {
 function datedConflictGroups(items) {
   const spans = [];
   for (const s of items) {
-    if (!isCalendarDate(s.date)) continue;
+    if (!isCalendarDate(s.date) || !hasDrawableTimes(s)) continue;
     const [start, end] = scheduleBounds(s);
-    // 零时长（start === end）是空区间，和谁都不重叠（与服务端 datedSpan、schedulesOverlap 同规则）；
-    // 不排除的话结果随输入顺序变——正常课在前时零时长课挤进它的组，两节都被误标冲突。
-    if (Number.isFinite(start) && Number.isFinite(end) && start !== end) spans.push({ s, start, end });
+    // 零时长（start === end）或倒挂区间不参与冲突比较（与服务端 datedSpan 同规则）。
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) spans.push({ s, start, end });
   }
   if (!spans.length) return [];
   spans.sort((a, b) => a.start - b.start);

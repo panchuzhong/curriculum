@@ -17,18 +17,23 @@ router.get('/', (req, res) => {
   res.json(result);
 });
 
+function semestersOverlap(startA, endA, startB, endB) {
+  // Contiguous multi-day semesters may share an endpoint (half-open), while
+  // identical single-day semesters occupy the exact same day and must conflict.
+  if (startA === endA && startB === endB) return startA === startB;
+  return startA < endB && endA > startB;
+}
+
 router.post('/', validateCreateSemester, handle, (req, res) => {
   const { name, type, startDate, endDate } = req.body;
   let created;
   try {
-    // Overlap check + insert must be atomic so concurrent requests (e.g. from a
-    // second server process sharing the SQLite file) cannot both pass the check.
+    // IMMEDIATE acquires the write lock up front so concurrent requests across
+    // processes serialize overlap checks and never fail with SQLITE_BUSY_SNAPSHOT.
     db.transaction(() => {
-      // Half-open comparison: a semester that starts on the day another ends is
-      // contiguous, not overlapping.
       const existing = drizzleDb.select().from(semesters)
         .where(eq(semesters.teacherId, req.teacherId)).all();
-      const overlaps = existing.some(s => startDate < s.endDate && endDate > s.startDate);
+      const overlaps = existing.some(s => semestersOverlap(startDate, endDate, s.startDate, s.endDate));
       if (overlaps) {
         const err = new Error('overlapping semester');
         err.status = 409;
@@ -38,7 +43,7 @@ router.post('/', validateCreateSemester, handle, (req, res) => {
         teacherId: req.teacherId, name, type, startDate, endDate,
       }).run();
       created = drizzleDb.select().from(semesters).where(eq(semesters.id, Number(result.lastInsertRowid))).get();
-    })();
+    }).immediate();
   } catch (e) {
     if (e.status === 409) return res.status(409).json({ error: '该教师已有日期重叠的学期' });
     throw e;
@@ -50,34 +55,35 @@ router.post('/', validateCreateSemester, handle, (req, res) => {
 
 router.put('/:id', validateUpdateSemester, handle, (req, res) => {
   const { id } = req.params;
-  const existing = drizzleDb.select().from(semesters)
-    .where(and(eq(semesters.id, +id), eq(semesters.teacherId, req.teacherId))).get();
-  if (!existing) return res.status(404).json({ error: 'Not found' });
   const allowed = ['name', 'type', 'startDate', 'endDate'];
   const safeUpdates = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
   if (Object.keys(safeUpdates).length === 0) return res.status(400).json({ error: 'No valid fields' });
-  // Cross-field validation using stored record as fallback
-  const newStart = safeUpdates.startDate ?? existing.startDate;
-  const newEnd = safeUpdates.endDate ?? existing.endDate;
-  if (newEnd < newStart) return res.status(400).json({ error: '结束日期须不小于开始日期' });
-  // Check for overlapping semesters (excluding current), atomically with update
+  let existing, updated;
   try {
     db.transaction(() => {
+      existing = drizzleDb.select().from(semesters)
+        .where(and(eq(semesters.id, +id), eq(semesters.teacherId, req.teacherId))).get();
+      if (!existing) { const err = new Error('Not found'); err.status = 404; throw err; }
+      const newStart = safeUpdates.startDate ?? existing.startDate;
+      const newEnd = safeUpdates.endDate ?? existing.endDate;
+      if (newEnd < newStart) { const err = new Error('结束日期须不小于开始日期'); err.status = 400; throw err; }
       const allSemesters = drizzleDb.select().from(semesters)
         .where(eq(semesters.teacherId, req.teacherId)).all();
-      const overlaps = allSemesters.some(s => s.id !== +id && newStart < s.endDate && newEnd > s.startDate);
+      const overlaps = allSemesters.some(s => s.id !== +id && semestersOverlap(newStart, newEnd, s.startDate, s.endDate));
       if (overlaps) {
         const err = new Error('overlapping semester');
         err.status = 409;
         throw err;
       }
       drizzleDb.update(semesters).set(safeUpdates).where(eq(semesters.id, +id)).run();
-    })();
+      updated = drizzleDb.select().from(semesters).where(eq(semesters.id, +id)).get();
+    }).immediate();
   } catch (e) {
+    if (e.status === 404) return res.status(404).json({ error: e.message });
+    if (e.status === 400) return res.status(400).json({ error: e.message });
     if (e.status === 409) return res.status(409).json({ error: '该教师已有日期重叠的学期' });
     throw e;
   }
-  const updated = drizzleDb.select().from(semesters).where(eq(semesters.id, +id)).get();
   logAudit({ teacherId: req.teacherId, action: 'UPDATE', tableName: 'semesters', recordId: +id, before: existing, after: safeUpdates });
   clearSemesterCache();
   res.json(updated);

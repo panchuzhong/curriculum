@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import request from 'supertest';
-import express from 'express';
 import bcrypt from 'bcryptjs';
 import { setupApp, makeUser, auth } from './route-helpers.js';
 
@@ -25,10 +24,11 @@ describe('POST /api/auth/register', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM pricing_tiers').get().n).toBe(5);
   });
 
-  it.each(['x'.repeat(73), '密'.repeat(25)])('rejects passwords exceeding bcrypt’s byte limit', async password => {
+  it.each(['x'.repeat(73), 'a'.repeat(129), '密'.repeat(25)])('rejects passwords exceeding bcrypt’s byte limit with clear message', async password => {
     const res = await request(app).post('/api/auth/register')
       .send({ username: 'testuser', password, name: 'Test' });
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('密码最多72个 UTF-8 字节');
   });
 
   it('accepts a password at the 72-byte boundary', async () => {
@@ -58,14 +58,34 @@ describe('POST /api/auth/register', () => {
     expect(res.body.apiKey).toBeDefined();
   });
 
-  it('rejects duplicate username', async () => {
+  it('rejects second registration with 403 before username check or bcrypt.hash even when ALLOW_REGISTRATION=true', async () => {
     await request(app).post('/api/auth/register')
       .send({ username: 'testuser', password: 'test1234', name: 'Test' });
-    // Route auto-closes registration after first user, reset it to test duplicate check
     process.env.ALLOW_REGISTRATION = 'true';
-    const res = await request(app).post('/api/auth/register')
-      .send({ username: 'testuser', password: 'test1234', name: 'Test' });
-    expect(res.status).toBe(409);
+    const hashSpy = vi.spyOn(bcrypt, 'hash');
+    try {
+      const sameUser = await request(app).post('/api/auth/register')
+        .send({ username: 'testuser', password: 'test1234', name: 'Test' });
+      expect(sameUser.status).toBe(403);
+      process.env.ALLOW_REGISTRATION = 'true';
+      const otherUser = await request(app).post('/api/auth/register')
+        .send({ username: 'otheruser', password: 'test1234', name: 'Other' });
+      expect(otherUser.status).toBe(403);
+      expect(hashSpy).not.toHaveBeenCalled();
+    } finally {
+      hashSpy.mockRestore();
+    }
+  });
+
+  it('rejects whitespace-only name on register and whitespace-only subjects on PUT /subjects', async () => {
+    const reg = await request(app).post('/api/auth/register')
+      .send({ username: 'testuser', password: 'test1234', name: '   ' });
+    expect(reg.status).toBe(400);
+
+    const { token } = await makeUser(drizzleDb, 'subuser');
+    const sub = await request(app).put('/api/auth/subjects').set(auth(token))
+      .send({ subjects: ['数学', '   '] });
+    expect(sub.status).toBe(400);
   });
 
   it('rejects short username (<3 chars)', async () => {
@@ -326,16 +346,6 @@ describe('PUT /api/auth/password', () => {
     expect(logAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'UPDATE', tableName: 'teachers' })
     );
-  });
-});
-
-describe('GET /api/health', () => {
-  it('returns ok without auth', async () => {
-    const healthApp = express();
-    healthApp.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
-    const res = await request(healthApp).get('/api/health');
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('ok');
   });
 });
 

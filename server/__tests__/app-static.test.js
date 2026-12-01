@@ -8,6 +8,8 @@ import { join, resolve } from 'path';
 import request from 'supertest';
 
 process.env.JWT_SECRET = 'static-test-secret-that-is-at-least-32-chars';
+const prevBase = process.env.BASE;
+process.env.BASE = '/';
 const tmp = mkdtempSync(join(tmpdir(), 'curriculum-static-'));
 process.env.DB_PATH = resolve(tmp, 'data.db');
 
@@ -16,7 +18,11 @@ beforeAll(async () => {
   ({ default: app } = await import('../index.js'));
 });
 
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => {
+  if (prevBase === undefined) delete process.env.BASE;
+  else process.env.BASE = prevBase;
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 const hasDist = existsSync('./dist');
 const maybe = hasDist ? it : it.skip;

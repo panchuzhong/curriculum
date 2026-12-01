@@ -277,7 +277,7 @@ pricingRouter.post('/', validateCreatePricing, handle, (req, res) => {
       }
 
       created = drizzleDb.select().from(classPricing).where(eq(classPricing.id, Number(result.lastInsertRowid))).get();
-    })();
+    }).immediate();
   } catch (e) {
     if (e.status === 409 || e.message?.includes('UNIQUE constraint')) {
       return res.status(409).json({ error: '该日期已有定价记录' });
@@ -293,38 +293,35 @@ pricingRouter.post('/', validateCreatePricing, handle, (req, res) => {
 pricingRouter.put('/:pricingId', validateUpdatePricing, handle, (req, res) => {
   const pricingId = +req.params.pricingId;
   const classId = +req.params.classId;
-  // The record must belong to the class named in the URL. Authorizing on
-  // record.classId alone let /api/classes/1/pricing/<record of class 2> rewrite
-  // class 2's price and sync it onto class 2's row — a silent edit to a class
-  // the caller never named.
-  const record = drizzleDb.select().from(classPricing)
-    .where(and(eq(classPricing.id, pricingId), eq(classPricing.classId, classId))).get();
-  if (!record) return res.status(404).json({ error: 'Pricing record not found' });
-
-  const cls = drizzleDb.select().from(classes)
-    .where(and(eq(classes.id, record.classId), eq(classes.teacherId, req.teacherId), eq(classes.deleted, false))).get();
-  if (!cls) return res.status(404).json({ error: 'Class not found' });
-
   const allowed = ['studentCount', 'unitPrice', 'discountAmount', 'discountReason', 'effectiveFrom'];
   const updates = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'No valid fields' });
 
-  // Check effectiveFrom uniqueness if changed
-  if (updates.effectiveFrom && updates.effectiveFrom !== record.effectiveFrom) {
-    const dup = drizzleDb.select().from(classPricing)
-      .where(and(eq(classPricing.classId, record.classId), eq(classPricing.effectiveFrom, updates.effectiveFrom)))
-      .get();
-    if (dup) return res.status(409).json({ error: '该日期已有定价记录' });
-  }
-
-  let updated;
+  let record, updated;
   try {
     db.transaction(() => {
+      // Authorize class ownership BEFORE querying classPricing to avoid a
+      // cross-teacher existence oracle on (classId, pricingId) pairs.
+      const cls = drizzleDb.select().from(classes)
+        .where(and(eq(classes.id, classId), eq(classes.teacherId, req.teacherId), eq(classes.deleted, false))).get();
+      if (!cls) { const err = new Error('Class not found'); err.status = 404; throw err; }
+
+      record = drizzleDb.select().from(classPricing)
+        .where(and(eq(classPricing.id, pricingId), eq(classPricing.classId, classId))).get();
+      if (!record) { const err = new Error('Pricing record not found'); err.status = 404; throw err; }
+
+      if (updates.effectiveFrom && updates.effectiveFrom !== record.effectiveFrom) {
+        const dup = drizzleDb.select().from(classPricing)
+          .where(and(eq(classPricing.classId, classId), eq(classPricing.effectiveFrom, updates.effectiveFrom)))
+          .get();
+        if (dup) { const err = new Error('该日期已有定价记录'); err.status = 409; throw err; }
+      }
+
       drizzleDb.update(classPricing).set(updates).where(eq(classPricing.id, pricingId)).run();
 
       // Sync latest to classes table
       const latest = drizzleDb.select().from(classPricing)
-        .where(eq(classPricing.classId, record.classId))
+        .where(eq(classPricing.classId, classId))
         .orderBy(desc(classPricing.effectiveFrom))
         .get();
       if (latest) {
@@ -333,15 +330,14 @@ pricingRouter.put('/:pricingId', validateUpdatePricing, handle, (req, res) => {
           unitPrice: latest.unitPrice,
           discountAmount: latest.discountAmount,
           discountReason: latest.discountReason,
-        }).where(eq(classes.id, record.classId)).run();
+        }).where(eq(classes.id, classId)).run();
       }
 
       updated = drizzleDb.select().from(classPricing).where(eq(classPricing.id, pricingId)).get();
-    })();
+    }).immediate();
   } catch (e) {
-    // idx_cp_class_eff is the real guard: the check above can lose a race with a
-    // concurrent write, and that must surface as the same 409 POST returns.
-    if (e.message?.includes('UNIQUE constraint')) {
+    if (e.status === 404) return res.status(404).json({ error: e.message });
+    if (e.status === 409 || e.message?.includes('UNIQUE constraint')) {
       return res.status(409).json({ error: '该日期已有定价记录' });
     }
     throw e;
@@ -355,27 +351,31 @@ pricingRouter.put('/:pricingId', validateUpdatePricing, handle, (req, res) => {
 pricingRouter.delete('/:pricingId', (req, res) => {
   const pricingId = +req.params.pricingId;
   const classId = +req.params.classId;
-  const record = drizzleDb.select().from(classPricing)
-    .where(and(eq(classPricing.id, pricingId), eq(classPricing.classId, classId))).get();
-  if (!record) return res.status(404).json({ error: 'Pricing record not found' });
-
-  const cls = drizzleDb.select().from(classes)
-    .where(and(eq(classes.id, record.classId), eq(classes.teacherId, req.teacherId), eq(classes.deleted, false))).get();
-  if (!cls) return res.status(404).json({ error: 'Class not found' });
-
+  let record;
   try {
     db.transaction(() => {
-      // Inside the transaction: two concurrent deletes of the last two records
-      // would both pass a pre-transaction count check and leave no pricing history.
+      // Authorize class ownership BEFORE querying classPricing to avoid a
+      // cross-teacher existence oracle on (classId, pricingId) pairs.
+      const cls = drizzleDb.select().from(classes)
+        .where(and(eq(classes.id, classId), eq(classes.teacherId, req.teacherId), eq(classes.deleted, false))).get();
+      if (!cls) { const err = new Error('Class not found'); err.status = 404; throw err; }
+
+      record = drizzleDb.select().from(classPricing)
+        .where(and(eq(classPricing.id, pricingId), eq(classPricing.classId, classId))).get();
+      if (!record) { const err = new Error('Pricing record not found'); err.status = 404; throw err; }
+
+      // Inside an IMMEDIATE transaction: two concurrent deletes of the last two
+      // records cannot both pass the count check and leave no pricing history.
       const count = drizzleDb.select({ id: classPricing.id }).from(classPricing)
-        .where(eq(classPricing.classId, record.classId)).all();
+        .where(eq(classPricing.classId, classId)).all();
       if (count.length <= 1) throw new Error('KEEP_AT_LEAST_ONE');
 
-      drizzleDb.delete(classPricing).where(eq(classPricing.id, pricingId)).run();
+      const resDel = drizzleDb.delete(classPricing).where(eq(classPricing.id, pricingId)).run();
+      if (resDel.changes === 0) { const err = new Error('Pricing record not found'); err.status = 404; throw err; }
 
       // Sync latest to classes table
       const latest = drizzleDb.select().from(classPricing)
-        .where(eq(classPricing.classId, record.classId))
+        .where(eq(classPricing.classId, classId))
         .orderBy(desc(classPricing.effectiveFrom))
         .get();
       if (latest) {
@@ -384,10 +384,11 @@ pricingRouter.delete('/:pricingId', (req, res) => {
           unitPrice: latest.unitPrice,
           discountAmount: latest.discountAmount,
           discountReason: latest.discountReason,
-        }).where(eq(classes.id, record.classId)).run();
+        }).where(eq(classes.id, classId)).run();
       }
-    })();
+    }).immediate();
   } catch (e) {
+    if (e.status === 404) return res.status(404).json({ error: e.message });
     if (e.message === 'KEEP_AT_LEAST_ONE') return res.status(400).json({ error: '至少保留一条定价记录' });
     throw e;
   }

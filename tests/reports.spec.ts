@@ -78,10 +78,11 @@ function ensureMonthFilterData() {
     const math = db.prepare("SELECT id FROM classes WHERE teacher_id = ? AND name = 'E2E数学班' AND deleted = 0")
       .get(teacherId) as { id: number };
     if (!math) throw new Error('E2E数学班 seed missing');
-    // A 数学班 schedule in an adjacent month (day 15, 08:00, idempotent)
+    // A 数学班 schedule in an adjacent month of the SAME calendar year (day 15, 08:00, idempotent)
+    // so December never rolls into January of the following year.
     const now = new Date();
-    const adj = new Date(now.getFullYear(), now.getMonth() + 1, 15);
-    const adjDate = `${adj.getFullYear()}-${pad2(adj.getMonth() + 1)}-15`;
+    const adjMonth = now.getMonth() === 11 ? 10 : now.getMonth() + 1;
+    const adjDate = `${now.getFullYear()}-${pad2(adjMonth + 1)}-15`;
     const existing = db.prepare(
       'SELECT id FROM schedules WHERE class_id = ? AND date = ? AND start_time = ?'
     ).get(math.id, adjDate, '08:00');

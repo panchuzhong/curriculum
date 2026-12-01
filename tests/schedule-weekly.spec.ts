@@ -326,11 +326,21 @@ test.describe('登录后的节假日覆盖', () => {
       db.close();
     }
 
-    await page.goto('/login');
-    await page.getByPlaceholder('请输入用户名').fill(TEST_USER.username);
-    await page.getByPlaceholder('请输入密码').fill(TEST_USER.password);
-    await page.getByRole('button', { name: '登录' }).click();
-    await expect(page.getByText('登录后加载', { exact: true })).toBeVisible();
+    try {
+      await page.goto('/login');
+      await page.getByPlaceholder('请输入用户名').fill(TEST_USER.username);
+      await page.getByPlaceholder('请输入密码').fill(TEST_USER.password);
+      await page.getByRole('button', { name: '登录' }).click();
+      await expect(page.getByText('登录后加载', { exact: true })).toBeVisible();
+    } finally {
+      const cleanupDb = new Database(E2E_DB_PATH);
+      try {
+        cleanupDb.prepare('DELETE FROM holidays WHERE teacher_id = ? AND date = ? AND name = ?')
+          .run(teacherId, date, '登录后加载');
+      } finally {
+        cleanupDb.close();
+      }
+    }
   });
 });
 

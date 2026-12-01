@@ -61,6 +61,7 @@ const GRADE_REPRESENTATIVE = {
 };
 
 export function getCategoryColor(category, dark) {
+  if (typeof category !== 'string' || !category) return null;
   const match = category.match(/^(初中竞赛|高中竞赛|初中|高中|大学)/);
   const gradeLevel = match ? match[1] : null;
   const subject = gradeLevel ? category.slice(gradeLevel.length) : category;

@@ -45,9 +45,8 @@ export function pickDefaultSemesterId(semesters, today) {
 export default function BatchScheduleDialog({ onClose, onSaved }) {
   const toast = useToast();
   const dialogRef = useRef(null);
-  useDialogFocusTrap(dialogRef);
   // 结果页（提交成功后）的每一条退出路径都得走 onSaved 刷新课表：
-  // 只点「完成」才刷新的话，✕ 和遮罩关掉后屏上仍是提交前的课表——
+  // 只点「完成」才刷新的话，✕、Escape 和遮罩关掉后屏上仍是提交前的课表——
   // 删掉的颜色块还在、还能点开，新建的课则看不见，直到下一次翻页。
   // 镜像赋值在下面的 state 声明之后（result/saving 尚未初始化时读它们是 TDZ 错误）。
   const requestClose = useCallback(() => {
@@ -55,6 +54,7 @@ export default function BatchScheduleDialog({ onClose, onSaved }) {
     if (resultRef.current) onSaved();
     else onClose();
   }, [onClose, onSaved]);
+  useDialogFocusTrap(dialogRef, true, requestClose);
   const backdrop = useBackdropClose(requestClose);
 
   const [classes, setClasses] = useState([]);
@@ -116,8 +116,12 @@ export default function BatchScheduleDialog({ onClose, onSaved }) {
   savingRef.current = saving;
 
   useEffect(() => {
-    api.getClasses().then(setClasses).catch(e => toast(e.message || '加载班级失败'));
+    let cancelled = false;
+    api.getClasses()
+      .then(list => { if (!cancelled) setClasses(list); })
+      .catch(e => { if (!cancelled) toast(e.message || '加载班级失败'); });
     api.getSemesters().then(list => {
+      if (cancelled) return;
       setSemesters(list);
       const defaultId = pickDefaultSemesterId(list, todayStr());
       // Fill only an untouched field, so a choice made while loading survives.
@@ -126,8 +130,9 @@ export default function BatchScheduleDialog({ onClose, onSaved }) {
       // 而用户在重渲前按下了班级下拉框的话，那个展开会把 semesterId 又写回 ''——
       // 下拉框里有选项却没选中任何一项，提交时只能报「请先选择学期」。
       if (defaultId != null) setForm(f => (f.semesterId ? f : { ...f, semesterId: String(defaultId) }));
-    }).catch(e => toast(e.message || '加载学期失败'))
-      .finally(() => setSemestersLoaded(true));
+    }).catch(e => { if (!cancelled) toast(e.message || '加载学期失败'); })
+      .finally(() => { if (!cancelled) setSemestersLoaded(true); });
+    return () => { cancelled = true; };
   }, []);
 
   const selectedSemester = semesters.find(s => s.id === +form.semesterId);
@@ -154,15 +159,20 @@ export default function BatchScheduleDialog({ onClose, onSaved }) {
       return;
     }
     const dates = [];
-    const d = new Date(rangeStart + 'T00:00:00');
-    const end = new Date(rangeEnd + 'T00:00:00');
+    const [sy, sm, sd] = rangeStart.split('-').map(Number);
+    const [ey, em, ed] = rangeEnd.split('-').map(Number);
+    const d = new Date(Date.UTC(sy, sm - 1, sd));
+    const end = new Date(Date.UTC(ey, em - 1, ed));
     // 上下限之内也可能是几十年的跨度（1900 ~ 2999 逐日就是 40 万个日期）。
     // 服务端一次最多收 MAX_BATCH_DATES 个，先在这里封顶，不然主线程会先拼出
     // 一个几 MB 的字符串再被整单打回。截断而不是丢弃：前 365 个日期本身是对的，
     // 丢弃的话提示说「最多生成 365 个」，输入框却纹丝不动。
     while (d <= end && dates.length < MAX_BATCH_DATES) {
-      dates.push(fmt(d));
-      d.setDate(d.getDate() + rangeStep);
+      const y = String(d.getUTCFullYear()).padStart(4, '0');
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      dates.push(`${y}-${m}-${day}`);
+      d.setUTCDate(d.getUTCDate() + rangeStep);
     }
     setForm(f => ({ ...f, dates: dates.join(', ') }));
     invalidateConfirmation();

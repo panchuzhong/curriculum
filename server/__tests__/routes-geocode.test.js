@@ -22,6 +22,13 @@ describe('GET /api/geocode', () => {
     expect(res.body.error).toBeTruthy();
   });
 
+  it('address 全是空格时 400，不发往上游', async () => {
+    const res = await request(app).get('/api/geocode').query({ address: '   ' }).set(auth(token));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('address required');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   // 200 字是发给上游之前的闸门。放宽了就是把任意长的串原样转发出去，
   // 而这个接口是按次计费的。
   it('address 超过 200 字时 400，不发往上游', async () => {

@@ -707,15 +707,48 @@ describe('hasDrawableTimes：网页和出图同一条规则', () => {
     ['09:00', '10:00', true],
     ['9:00', '9:00', true],
     ['23:00', '01:00', true],
+    ['23:00', '25:00', true],
     ['', '10:00', false],
     ['09:00', '', false],
     ['09:30', '1030', false],
     ['9点', '10:00', false],
     ['10：30', '11:00', false],
+    ['09:00', '10000000:00', false],
+    ['25:00', '00:30', false],
+    [':', '10:00', false],
+    ['09:00:extra', '10:00', false],
+    ['08:00', '35:00', false],
+    ['09:60', '10:00', false],
   ])('%s ~ %s → %s', async (startTime, endTime, expected) => {
     const { hasDrawableTimes: cli } = await import('../../src/utils/schedule.js');
     const { hasDrawableTimes: srv } = await import('../services/schedule-helpers.js');
     expect(cli({ startTime, endTime })).toBe(expected);
     expect(srv({ startTime, endTime })).toBe(expected);
+  });
+});
+
+describe('年度视图颜色与文字对比度：网页和出图一致', () => {
+  it('resolveColor 在无 dominantCategory 时不因高中竞赛等无学科后缀标签崩溃', async () => {
+    const { resolveColor: cliColor, FALLBACK_COLOR } = await import('../../src/schedule/YearlySchedule.jsx');
+    const { resolveColor: srvColor } = await import('../services/image-gen-yearly.js');
+    for (const dark of [false, true]) {
+      for (const label of ['高中竞赛', '初中竞赛', '其他', '高中数学']) {
+        expect(cliColor(label, undefined, dark)).toBe(srvColor(label, undefined, dark));
+      }
+      expect(cliColor('高中竞赛', undefined, dark)).toBe(FALLBACK_COLOR);
+    }
+  });
+
+  it('resolveTextColor 对亮色芯片返回深字，暗色主题恒返回白字，两端一致', async () => {
+    const { resolveTextColor: cliText } = await import('../../src/schedule/YearlySchedule.jsx');
+    const { resolveTextColor: srvText } = await import('../services/image-gen-yearly.js');
+    for (const color of ['hsl(212, 82%, 70%)', 'hsl(212, 82%, 55%)', 'hsl(212, 82%, 54%)', 'hsl(0, 0%, 50%)']) {
+      for (const dark of [false, true]) {
+        expect(cliText(color, dark)).toBe(srvText(color, dark));
+      }
+    }
+    expect(cliText('hsl(212, 82%, 70%)', false)).toBe('#1a1a1a');
+    expect(cliText('hsl(212, 82%, 45%)', false)).toBe('#fff');
+    expect(cliText('hsl(212, 82%, 70%)', true)).toBe('#fff');
   });
 });

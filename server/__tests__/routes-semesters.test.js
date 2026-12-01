@@ -326,6 +326,31 @@ describe('学期重叠只看自己的学期', () => {
       .send({ name: '又一个', type: 'spring', startDate: '2026-03-01', endDate: '2026-07-30' });
     expect(res.status).toBe(409);
   });
+
+  it('重复的单日学期在创建和更新时都返回 409，而首尾相接的多日学期仍允许', async () => {
+    const first = await request(app).post('/api/semesters').set(auth(token))
+      .send({ name: '单日营1', type: 'summer', startDate: '2026-07-01', endDate: '2026-07-01' });
+    expect(first.status).toBe(200);
+
+    const dup = await request(app).post('/api/semesters').set(auth(token))
+      .send({ name: '单日营2', type: 'summer', startDate: '2026-07-01', endDate: '2026-07-01' });
+    expect(dup.status).toBe(409);
+
+    const other = await request(app).post('/api/semesters').set(auth(token))
+      .send({ name: '单日营3', type: 'summer', startDate: '2026-07-02', endDate: '2026-07-02' });
+    expect(other.status).toBe(200);
+    const dupUpdate = await request(app).put(`/api/semesters/${other.body.id}`).set(auth(token))
+      .send({ startDate: '2026-07-01', endDate: '2026-07-01' });
+    expect(dupUpdate.status).toBe(409);
+
+    // 首尾相接的多日学期（半开规则）仍允许
+    const a = await request(app).post('/api/semesters').set(auth(token))
+      .send({ name: '秋季', type: 'fall', startDate: '2026-09-01', endDate: '2027-01-15' });
+    expect(a.status).toBe(200);
+    const b = await request(app).post('/api/semesters').set(auth(token))
+      .send({ name: '寒假', type: 'winter', startDate: '2027-01-15', endDate: '2027-02-20' });
+    expect(b.status).toBe(200);
+  });
 });
 
 // 学期缓存的 TTL 是 60 秒，排课的 semesterOnly 过滤直接读它（getTeacherSemesters）。

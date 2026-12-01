@@ -40,7 +40,8 @@ mkdir -p "$RELEASE_DIR"
 cp -r dist "$RELEASE_DIR/"
 cp -r server "$RELEASE_DIR/"
 rm -rf "$RELEASE_DIR/server/__tests__"
-cp -r scripts "$RELEASE_DIR/"
+mkdir -p "$RELEASE_DIR/scripts"
+cp scripts/user-manage.sh "$RELEASE_DIR/scripts/"
 cp -r deploy "$RELEASE_DIR/"
 cp package.json package-lock.json "$RELEASE_DIR/"
 cp .env.example "$RELEASE_DIR/.env.example"
@@ -57,10 +58,11 @@ echo "Starting 课表管理系统..."
 echo "首次启动请设置 ALLOW_REGISTRATION=true 以注册第一个账号"
 echo ""
 
-# Install production dependencies if needed
-if [ ! -d "node_modules" ]; then
+# Install or refresh production dependencies when missing or lockfile changed.
+if [ ! -d "node_modules" ] || ! cmp -s package-lock.json node_modules/.release-lock.json; then
   echo "Installing dependencies..."
   npm ci --omit=dev
+  cp package-lock.json node_modules/.release-lock.json
 fi
 
 # Start server. Configuration is loaded from .env by server/index.js.
@@ -115,6 +117,9 @@ echo "  sudo test -e /opt/curriculum-scheduler/.env || sudo install -m 600 /opt/
 echo "  sudo vim /opt/curriculum-scheduler/.env"
 echo "  sudo npm ci --omit=dev --prefix /opt/curriculum-scheduler"
 echo "  sudo chown -R curriculum:curriculum /opt/curriculum-scheduler"
+echo "  sudo chmod 600 /opt/curriculum-scheduler/.env"
+echo "  sudo install -d -m 700 -o curriculum -g curriculum /opt/curriculum-scheduler/data"
+echo "  sudo find /opt/curriculum-scheduler/data -type f -exec chmod 600 {} +"
 echo "  sudo cp /opt/curriculum-scheduler/curriculum-scheduler.service /etc/systemd/system/"
 echo "  sudo systemctl daemon-reload"
 echo "  sudo systemctl enable curriculum-scheduler"

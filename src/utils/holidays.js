@@ -84,10 +84,19 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Call this after importing/updating holidays to refresh the cache
+// Call this after importing/updating holidays to refresh the cache.
+// Keep the previous cache intact until the new fetch resolves so a transient
+// error never drops DB overrides back to built-in holidays.
 export function refreshHolidays() {
-  dbLoaded = false;
   loadDbHolidays();
+}
+
+export function syncDbHolidays(holidays) {
+  if (!Array.isArray(holidays)) return;
+  loadGeneration++;
+  dbHolidays = holidays;
+  dbLoaded = true;
+  notifyListeners();
 }
 
 export function isHoliday(dateStr) {

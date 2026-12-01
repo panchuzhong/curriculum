@@ -37,20 +37,22 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
   const [error, setError] = useState('');
 
   const dialogRef = useRef(null);
-  useDialogFocusTrap(dialogRef);
-  // 保存中连遮罩和 ✕ 也不能关：请求还在路上时用户关掉 A 的弹窗、又打开 B 的，
+  // 保存中连遮罩、Escape 和 ✕ 也不能关：请求还在路上时用户关掉 A 的弹窗、又打开 B 的，
   // A 成功后的 onSaved 会执行 setDialog(null) 把 B 也一起收掉，未保存的输入直接没了。
-  // 「取消」按钮本来就被 saving 置灰，这里把另外两条退出路径对齐到同一条规则。
+  // 「取消」按钮本来就被 saving 置灰，这里把另外几条退出路径对齐到同一条规则。
   const savingRef = useRef(false);
   savingRef.current = saving;
   const requestClose = useCallback(() => {
     if (!savingRef.current) onClose();
   }, [onClose]);
+  useDialogFocusTrap(dialogRef, true, requestClose);
   const backdrop = useBackdropClose(requestClose);
 
   useEffect(() => {
-    api.getClasses().then(setClasses).catch(e => toast(e.message || '加载班级失败'));
+    let cancelled = false;
+    api.getClasses().then(list => { if (!cancelled) setClasses(list); }).catch(e => { if (!cancelled) toast(e.message || '加载班级失败'); });
     api.getProfile().then(p => {
+      if (cancelled) return;
       const subs = p.subjects || [];
       setSubjects(subs);
       // 下面每个 newClass 的 onChange 都必须用函数式更新：写成 {...newClass, x} 的话它闭包
@@ -61,7 +63,8 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
       // （只有 [schedule] 那个 effect 写它，而它在绘制前就提交了），没有竞争对手就没有这个坑。
       // 哪天给 form 加了异步写入（比如拿班级默认地点回填 locationName），那六处也得一起改成函数式。
       if (subs.length > 0) setNewClass(nc => ({ ...nc, subject: nc.subject || subs[0] }));
-    }).catch(e => toast(e.message || '加载学科失败'));
+    }).catch(e => { if (!cancelled) toast(e.message || '加载学科失败'); });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -130,14 +133,17 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
         unitPrice: newClass.unitPrice === '' ? 0 : +newClass.unitPrice,
         discountAmount: newClass.discountAmount === '' ? 0 : +newClass.discountAmount,
       });
-      const result = await api.createSchedule({
+      const scheduleData = {
         classId: cls.id,
         date: form.date,
         startTime: form.startTime,
         endTime: form.endTime,
         durationBilling: form.durationBilling !== '' ? +form.durationBilling : undefined,
-        locationName: form.locationName || undefined,
-      });
+        locationName: schedule ? (form.locationName || null) : (form.locationName || undefined),
+      };
+      const result = schedule
+        ? await api.updateSchedule(schedule.id, scheduleData)
+        : await api.createSchedule(scheduleData);
       notifyConflicts(result);
       onSaved();
     } catch (err) {
@@ -184,7 +190,7 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
         <div className="flex items-start justify-between mb-5">
           <div>
             <h3 className="text-lg font-semibold">
-              {mode === 'create' ? '新建班级并排课' : schedule ? '编辑排课' : '新建排课'}
+              {mode === 'create' ? (schedule ? '新建班级并更新排课' : '新建班级并排课') : schedule ? '编辑排课' : '新建排课'}
             </h3>
             <p className="text-sm text-gray-400 dark:text-gray-500 mt-0.5">{form.date}</p>
           </div>
@@ -242,7 +248,7 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
               <label className="block text-sm text-gray-500 dark:text-gray-400 mb-1">上课地点</label>
               <input className="w-full p-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded" value={form.locationName}
                 onChange={e => setForm({...form, locationName: e.target.value})}
-                placeholder="留空则使用班级默认地点" />
+                placeholder={schedule ? '留空则清空上课地点' : '留空则使用班级默认地点'} />
             </div>
             <div className="flex gap-2 mt-4">
               <button onClick={handleSave} disabled={saving || !form.classId}
@@ -329,8 +335,8 @@ export default function ScheduleDialog({ date, startTime, schedule, onClose, onS
                   只打空格时按钮亮着，点下去要跑一趟服务端才换回一句「班级名称不能为空」。 */}
               <button onClick={handleCreateClassAndSchedule}
                 className="flex-1 p-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
-                disabled={saving || !newClass.name?.trim()}>{saving ? '创建中...' : '创建并排课'}</button>
-              <button onClick={() => { setMode('existing'); setForm(f => ({ ...f, classId: '' })); }} disabled={saving}
+                disabled={saving || !newClass.name?.trim()}>{saving ? '创建中...' : schedule ? '创建并更新排课' : '创建并排课'}</button>
+              <button onClick={() => { setMode('existing'); setForm(f => ({ ...f, classId: schedule ? schedule.classId : '' })); }} disabled={saving}
                 className="p-2 bg-gray-300 dark:bg-gray-600 rounded disabled:opacity-50">返回</button>
             </div>
           </div>

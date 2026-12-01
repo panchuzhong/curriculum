@@ -263,7 +263,10 @@ router.post('/restore', express.json({ limit: '50mb' }), (req, res) => {
 
     let clearedBirthDates = 0;
     for (const row of restoreData.students) {
-      if (row.birthDate != null && row.birthDate !== '' && !isValidBirthDate(row.birthDate)) {
+      if (typeof row.birthDate === 'number' && isValidBirthDate(row.birthDate)) {
+        // SQLite TEXT affinity stores bound JS doubles as "1990.0", breaking future edits.
+        row.birthDate = String(row.birthDate);
+      } else if (row.birthDate != null && row.birthDate !== '' && !isValidBirthDate(row.birthDate)) {
         row.birthDate = null;
         clearedBirthDates++;
       }

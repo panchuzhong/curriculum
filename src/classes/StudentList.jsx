@@ -12,9 +12,8 @@ function StudentDialog({ student, classes, onClose, onSaved }) {
   const dark = useContext(DarkContext);
   const [confirmAction, confirmDialog] = useConfirm();
   const dialogRef = useRef(null);
-  useDialogFocusTrap(dialogRef);
   const [saving, setSaving] = useState(false);
-  // 和 ScheduleDialog 同一条规矩：保存请求还在路上时，遮罩和 ✕ 也不能关。
+  // 和 ScheduleDialog 同一条规矩：保存请求还在路上时，遮罩、Escape 和 ✕ 也不能关。
   // 关掉 A 再打开 B 之后，A 成功回调里的 onSaved 会执行 setDialog(null)，
   // 把 B 连同未保存的输入一起收掉。学生弹窗此前漏了这道守卫。
   const savingRef = useRef(false);
@@ -22,6 +21,7 @@ function StudentDialog({ student, classes, onClose, onSaved }) {
   const requestClose = useCallback(() => {
     if (!savingRef.current) onClose();
   }, [onClose]);
+  useDialogFocusTrap(dialogRef, true, requestClose);
   const backdrop = useBackdropClose(requestClose);
   const [form, setForm] = useState({
     name: '', birthDate: '', phone: '', parentName: '', parentPhone: '', note: '', classIds: [],
@@ -171,7 +171,9 @@ export default function StudentList() {
     const gen = ++fetchGenRef.current;
     setLoading(true);
     setLoadError('');
-    api.getClasses().then(setClasses).catch(e => toast(e.message || '加载班级失败'));
+    api.getClasses()
+      .then(list => { if (gen === fetchGenRef.current) setClasses(list); })
+      .catch(e => { if (gen === fetchGenRef.current) toast(e.message || '加载班级失败'); });
     // 学生列表失败要有持久错误态：否则 toast 消失后页面写着「暂无学生，点击右上角新建」，
     // 和真的一个学生都没有完全一样，而筛班下拉框里还列着旧的人数。
     api.getAllStudents()
@@ -188,7 +190,10 @@ export default function StudentList() {
     return classIds.map(id => classes.find(c => c.id === id)).filter(Boolean).map(c => c.name).join('、');
   }, [classes]);
 
-  useEffect(() => { reload(); }, []);
+  useEffect(() => {
+    reload();
+    return () => { fetchGenRef.current++; };
+  }, [reload]);
 
   const filtered = filterClass === 'all'
     ? students

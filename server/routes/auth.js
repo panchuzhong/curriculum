@@ -40,9 +40,11 @@ router.post('/register', authLimiter, validateRegister, handle, async (req, res)
   if (process.env.ALLOW_REGISTRATION !== 'true') {
     return res.status(403).json({ error: 'Registration is closed' });
   }
+  if (drizzleDb.select({ id: teachers.id }).from(teachers).limit(1).get()) {
+    process.env.ALLOW_REGISTRATION = 'false';
+    return res.status(403).json({ error: 'Registration is closed' });
+  }
   const { username, password, name } = req.body;
-  const existing = drizzleDb.select().from(teachers).where(eq(teachers.username, username)).get();
-  if (existing) return res.status(409).json({ error: 'Username taken' });
 
   const passwordHash = await bcrypt.hash(password, 12);
   // Hashing yields. Claim the first account and seed its pricing under one write lock.
@@ -65,8 +67,8 @@ router.post('/register', authLimiter, validateRegister, handle, async (req, res)
   if (process.env.NODE_ENV !== 'test') try {
     const envPath = resolve(process.cwd(), '.env');
     let envContent = readFileSync(envPath, 'utf-8');
-    if (envContent.includes('ALLOW_REGISTRATION=')) {
-      envContent = envContent.replace(/^ALLOW_REGISTRATION=.*/m, 'ALLOW_REGISTRATION=false');
+    if (/^\s*ALLOW_REGISTRATION=/m.test(envContent)) {
+      envContent = envContent.replace(/^\s*ALLOW_REGISTRATION=.*/m, 'ALLOW_REGISTRATION=false');
     } else {
       envContent += '\nALLOW_REGISTRATION=false\n';
     }

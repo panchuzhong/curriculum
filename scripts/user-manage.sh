@@ -53,11 +53,19 @@ validate_tid() {
   fi
 }
 
+sql() {
+  sqlite3 -cmd ".timeout 5000" "$@"
+}
+
+hash_password() {
+  printf '%s' "$1" | (cd "$PROJECT_ROOT" && node -e 'const fs=require("fs"),bcrypt=require("bcryptjs"),p=fs.readFileSync(0,"utf8");if(bcrypt.truncates(p)){console.error("Error: password must be at most 72 UTF-8 bytes.");process.exit(1)}bcrypt.hash(p,12).then(h=>console.log(h))')
+}
+
 # ── list ──────────────────────────────────────────────────────────
 if [ "$CMD" = "list" ]; then
   echo "ID  Username        Name                 Created"
   echo "--- --------------- -------------------- -------------------"
-  sqlite3 -separator "  " "$DB" \
+  sql -separator "  " "$DB" \
     "SELECT printf('%-3s', id), printf('%-15s', username), printf('%-20s', name), created_at FROM teachers ORDER BY id;"
   exit 0
 fi
@@ -66,24 +74,27 @@ fi
 if [ "$CMD" = "info" ]; then
   TID="${2:-1}"
   validate_tid "$TID"
-  USER=$(sqlite3 "$DB" "SELECT id, username, name, COALESCE(api_key_hint, CASE WHEN api_key IS NOT NULL THEN substr(api_key,1,4) || '...' || substr(api_key,-4) END), subjects, created_at FROM teachers WHERE id = $TID;")
-  if [ -z "$USER" ]; then
+  USER_JSON=$(sql -json "$DB" "SELECT id, username, name, COALESCE(api_key_hint, CASE WHEN api_key IS NOT NULL THEN substr(api_key,1,4) || '...' || substr(api_key,-4) END) AS api_key, subjects, created_at FROM teachers WHERE id = $TID;")
+  if [ -z "$USER_JSON" ]; then
     echo "Error: Teacher id=$TID not found."
     exit 1
   fi
-  IFS='|' read -r id username name api_key subjects created_at <<< "$USER"
-  CLASS_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID AND deleted = 0;")
-  ALL_CLASS_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID;")
-  STUDENT_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM students WHERE teacher_id = $TID;")
-  SCHED_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM schedules WHERE class_id IN (SELECT id FROM classes WHERE teacher_id = $TID);")
+  CLASS_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID AND deleted = 0;")
+  ALL_CLASS_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID;")
+  STUDENT_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM students WHERE teacher_id = $TID;")
+  SCHED_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM schedules WHERE class_id IN (SELECT id FROM classes WHERE teacher_id = $TID);")
 
+  printf '%s' "$USER_JSON" | node -e '
+    const [u] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const v = (x) => (x == null ? "" : String(x));
+    console.log(`ID        : ${v(u.id)}`);
+    console.log(`Username  : ${v(u.username)}`);
+    console.log(`Name      : ${v(u.name)}`);
+    console.log(`API Key   : ${v(u.api_key)}`);
+    console.log(`Subjects  : ${v(u.subjects)}`);
+    console.log(`Created   : ${v(u.created_at)}`);
+  '
   cat <<EOF
-ID        : $id
-Username  : $username
-Name      : $name
-API Key   : $api_key
-Subjects  : $subjects
-Created   : $created_at
 
 Classes   : $CLASS_COUNT active ($ALL_CLASS_COUNT total including deleted)
 Students  : $STUDENT_COUNT
@@ -119,13 +130,13 @@ if [ "$CMD" = "register" ]; then
   SQL_USER="${USERNAME//\'/\'\'}"
   SQL_NAME="${NAME//\'/\'\'}"
 
-  EXISTS=$(sqlite3 "$DB" "SELECT COUNT(*) FROM teachers WHERE username = '${SQL_USER}';")
+  EXISTS=$(sql "$DB" "SELECT COUNT(*) FROM teachers WHERE username = '${SQL_USER}';")
   if [ "$EXISTS" -gt 0 ]; then
     echo "Error: Username '$USERNAME' already taken."
     exit 1
   fi
 
-  HASH=$(cd "$PROJECT_ROOT" && node -e "const bcrypt=require('bcryptjs');if(bcrypt.truncates(process.argv[1])){console.error('Error: password must be at most 72 UTF-8 bytes.');process.exit(1)}bcrypt.hash(process.argv[1],12).then(h=>console.log(h))" "$PASS")
+  HASH=$(hash_password "$PASS")
   API_KEY=$(node -e "console.log(require('node:crypto').randomUUID())")
   API_KEY_HASH=$(printf '%s' "$API_KEY" | node --input-type=module -e 'import { createHash } from "node:crypto"; import { readFileSync } from "node:fs"; console.log(createHash("sha256").update(readFileSync(0)).digest("hex"));')
   API_KEY_HINT="${API_KEY:0:4}...${API_KEY: -4}"
@@ -134,7 +145,7 @@ if [ "$CMD" = "register" ]; then
   # Registration and tier seeding must share one SQLite connection and one
   # transaction. last_insert_rowid() is connection-local, so querying it from
   # a later sqlite3 process would incorrectly return 0.
-  TID=$(sqlite3 -bail "$DB" <<SQL
+  TID=$(sql -bail "$DB" <<SQL
 PRAGMA foreign_keys = ON;
 BEGIN IMMEDIATE;
 INSERT INTO teachers (username, password_hash, name, api_key_hash, api_key_hint, subjects)
@@ -174,15 +185,15 @@ if [ "$CMD" = "reset-pw" ]; then
   fi
 
   validate_tid "$TID"
-  EXISTS=$(sqlite3 "$DB" "SELECT COUNT(*) FROM teachers WHERE id = $TID;")
+  EXISTS=$(sql "$DB" "SELECT COUNT(*) FROM teachers WHERE id = $TID;")
   if [ "$EXISTS" -eq 0 ]; then
     echo "Error: Teacher id=$TID not found."
     exit 1
   fi
 
-  HASH=$(cd "$PROJECT_ROOT" && node -e "const bcrypt=require('bcryptjs');if(bcrypt.truncates(process.argv[1])){console.error('Error: password must be at most 72 UTF-8 bytes.');process.exit(1)}bcrypt.hash(process.argv[1],12).then(h=>console.log(h))" "$PASS")
+  HASH=$(hash_password "$PASS")
   SQL_HASH="${HASH//\'/\'\'}"
-  sqlite3 -bail "$DB" "UPDATE teachers SET password_hash = '${SQL_HASH}', pwd_version = COALESCE(pwd_version, 0) + 1 WHERE id = $TID;"
+  sql -bail "$DB" "UPDATE teachers SET password_hash = '${SQL_HASH}', pwd_version = COALESCE(pwd_version, 0) + 1 WHERE id = $TID;"
   echo "Password updated for teacher id=$TID."
   exit 0
 fi
@@ -201,15 +212,15 @@ if [ "$CMD" = "delete" ]; then
   fi
 
   validate_tid "$TID"
-  USER=$(sqlite3 "$DB" "SELECT username || ' (' || name || ')' FROM teachers WHERE id = $TID;")
+  USER=$(sql "$DB" "SELECT username || ' (' || name || ')' FROM teachers WHERE id = $TID;")
   if [ -z "$USER" ]; then
     echo "Error: Teacher id=$TID not found."
     exit 1
   fi
 
-  CLASS_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID;")
-  STUDENT_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM students WHERE teacher_id = $TID;")
-  SCHED_COUNT=$(sqlite3 "$DB" "SELECT COUNT(*) FROM schedules WHERE class_id IN (SELECT id FROM classes WHERE teacher_id = $TID);")
+  CLASS_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM classes WHERE teacher_id = $TID;")
+  STUDENT_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM students WHERE teacher_id = $TID;")
+  SCHED_COUNT=$(sql "$DB" "SELECT COUNT(*) FROM schedules WHERE class_id IN (SELECT id FROM classes WHERE teacher_id = $TID);")
 
   echo "You are about to DELETE teacher: $USER"
   echo ""
@@ -224,7 +235,7 @@ if [ "$CMD" = "delete" ]; then
     exit 0
   fi
 
-  sqlite3 -bail "$DB" <<SQL
+  sql -bail "$DB" <<SQL
 PRAGMA foreign_keys = ON;
 BEGIN IMMEDIATE;
   DELETE FROM schedules    WHERE class_id IN (SELECT id FROM classes WHERE teacher_id = $TID);

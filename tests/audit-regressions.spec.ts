@@ -664,3 +664,177 @@ test('移动端滑到边界外时停在范围内并给出提示', async ({ authe
   expect(week! <= '2999-12-31').toBe(true);
   await expect(page.getByText('已到可用日期范围的最晚一天').first()).toBeVisible();
 });
+
+test.describe('2026-12-01 全面审计前端回归测试', () => {
+  test('周视图 220ms 内快速 ArrowRight→ArrowLeft 后网格回正到初始偏移', async ({ authenticatedPage: page }) => {
+    await page.goto('/?week=2026-05-11');
+    const grid = page.locator('main div.flex-1.min-h-0').first();
+    await expect(grid).toBeVisible();
+
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(50);
+    await page.keyboard.press('ArrowLeft');
+
+    await expect.poll(async () =>
+      grid.evaluate(el => parseFloat((el as HTMLElement).style.getPropertyValue('--day-offset')))
+    ).toBeCloseTo(-(7 / 21) * 100, 2);
+  });
+
+  test('编辑已有排课时选择新建班级走更新而非重复创建，点返回保留原班级', async ({ authenticatedPage: page }) => {
+    let createdSchedules = 0;
+    let updatedSchedules = 0;
+    let updatedPayload: Record<string, unknown> | null = null;
+    await page.route('**/api/schedules?**', route => route.fulfill({
+      json: [{
+        id: 7001, classId: 101, date: '2026-05-11', startTime: '09:00', endTime: '11:00',
+        durationBilling: 120, locationName: '旧教室',
+        class: { id: 101, name: '原数学班', grade: '高一', subject: '数学', isCompetition: false },
+      }],
+    }));
+    await page.route('**/api/classes', route => {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({ json: { id: 202, name: '新物理班', grade: '初三', subject: '物理', studentCount: 1, unitPrice: 800 } });
+      }
+      return route.fulfill({ json: [{ id: 101, name: '原数学班', grade: '高一', subject: '数学', isCompetition: false }] });
+    });
+    await page.route('**/api/schedules', route => {
+      if (route.request().method() === 'POST') { createdSchedules++; return route.fulfill({ json: { id: 7002 } }); }
+      return route.continue();
+    });
+    await page.route('**/api/schedules/7001', route => {
+      if (route.request().method() === 'PUT') {
+        updatedSchedules++;
+        updatedPayload = route.request().postDataJSON();
+        return route.fulfill({ json: { id: 7001, classId: 202, date: '2026-05-11', startTime: '09:00', endTime: '11:00' } });
+      }
+      return route.continue();
+    });
+
+    await page.goto('/?week=2026-05-11');
+    await page.getByText('原数学班').first().click();
+    const dialog = page.getByRole('dialog', { name: '排课编辑' });
+    await expect(dialog).toBeVisible();
+
+    const classSelect = dialog.getByRole('combobox').first();
+    await classSelect.selectOption('__new__');
+    await expect(dialog.getByRole('heading', { name: '新建班级并更新排课' })).toBeVisible();
+    // 点返回必须恢复原班级，而不是清空成 ""
+    await dialog.getByRole('button', { name: '返回' }).click();
+    await expect(classSelect).toHaveValue('101');
+
+    // 再切到新建班级并提交，必须调 PUT /api/schedules/7001 而非 POST /api/schedules
+    await classSelect.selectOption('__new__');
+    await dialog.getByPlaceholder('如：初三数学A班').fill('新物理班');
+    await dialog.getByRole('button', { name: '创建并更新排课' }).click();
+
+    await expect(dialog).toHaveCount(0);
+    expect(createdSchedules).toBe(0);
+    expect(updatedSchedules).toBe(1);
+    expect(updatedPayload).toMatchObject({ classId: 202 });
+  });
+
+  test('ConfirmDialog 居中显示并聚焦确认按钮，且按 Escape 不关闭底下的排课弹窗', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/schedules?**', route => route.fulfill({
+      json: [{
+        id: 7010, classId: 101, date: '2026-05-11', startTime: '09:00', endTime: '11:00',
+        durationBilling: 120, locationName: '',
+        class: { id: 101, name: '弹窗测试班', grade: '高一', subject: '数学', isCompetition: false },
+      }],
+    }));
+    await page.route('**/api/classes', route => route.fulfill({
+      json: [{ id: 101, name: '弹窗测试班', grade: '高一', subject: '数学', isCompetition: false }],
+    }));
+
+    await page.goto('/?week=2026-05-11');
+    await page.getByText('弹窗测试班').first().click();
+    const modal = page.getByRole('dialog', { name: '排课编辑' });
+    await expect(modal).toBeVisible();
+
+    await modal.getByRole('button', { name: '删除' }).click();
+    const confirmEl = page.locator('dialog[open]');
+    await expect(confirmEl).toBeVisible();
+    const box = (await confirmEl.boundingBox())!;
+    expect(box.x).toBeGreaterThan(20);
+    expect(box.y).toBeGreaterThan(20);
+    await expect(confirmEl.getByRole('button', { name: '确认' })).toBeFocused();
+
+    // 按一次 Escape 只关闭 ConfirmDialog，不关闭底下的排课弹窗
+    await page.keyboard.press('Escape');
+    await expect(confirmEl).toHaveCount(0);
+    await expect(modal).toBeVisible();
+
+    // 再按一次 Escape 关闭排课弹窗
+    await page.keyboard.press('Escape');
+    await expect(modal).toHaveCount(0);
+  });
+
+  test('定价管理拒绝空单价并在删除正在编辑的记录时关闭编辑表单', async ({ authenticatedPage: page }) => {
+    let pricingPosts = 0;
+    let pricingRows = [
+      { id: 1, classId: 501, studentCount: 2, unitPrice: 600, discountAmount: 0, discountReason: null, effectiveFrom: '2026-01-01' },
+      { id: 2, classId: 501, studentCount: 2, unitPrice: 700, discountAmount: 0, discountReason: null, effectiveFrom: '2026-05-01' },
+    ];
+    await page.route('**/api/classes', route => route.fulfill({
+      json: [{ id: 501, name: '定价回归班', grade: '高一', subject: '数学', studentCount: 2, unitPrice: 700, discountAmount: 0, isCompetition: false }],
+    }));
+    await page.route('**/api/classes/501/pricing', route => {
+      if (route.request().method() === 'POST') { pricingPosts++; return route.fulfill({ json: {} }); }
+      return route.fulfill({ json: pricingRows });
+    });
+    await page.route('**/api/classes/501/pricing/2', route => {
+      if (route.request().method() === 'DELETE') {
+        pricingRows = pricingRows.filter(r => r.id !== 2);
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.continue();
+    });
+
+    await page.goto('/classes');
+    await page.getByText('定价回归班').click();
+    await page.getByRole('button', { name: '定价历史' }).click();
+
+    // 清空单价后点添加，必须弹提示并拦截，不静默发 unitPrice: 0
+    await page.getByRole('button', { name: '+ 新增定价' }).click();
+    const form = page.locator('fieldset').last();
+    await form.locator('input[type="number"]').nth(1).fill('');
+    await form.getByRole('button', { name: '添加' }).click();
+    await expect(page.getByText('请填写学生人数和单价').first()).toBeVisible();
+    expect(pricingPosts).toBe(0);
+    await form.getByRole('button', { name: '取消' }).click();
+
+    // 打开最新记录的编辑表单，再删除同一条记录：编辑表单必须随之收起
+    const firstRow = page.locator('tbody tr').first();
+    await firstRow.getByRole('button', { name: '编辑' }).click();
+    await expect(page.getByRole('button', { name: '更新' })).toBeVisible();
+    await firstRow.getByRole('button', { name: '删除' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '确认' }).click();
+    await expect(page.getByRole('button', { name: '更新' })).toHaveCount(0);
+  });
+
+  test('年课表安全渲染「高一 竞赛」、原型学科名与亮色初中芯片对比度', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/schedules?**', route => route.fulfill({
+      json: [
+        { id: 1, date: '2026-03-10', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '竞赛班', grade: '高一', subject: '竞赛', isCompetition: false } },
+        { id: 2, date: '2026-03-11', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '原型班', grade: '其他', subject: 'constructor', isCompetition: false } },
+        { id: 3, date: '2026-03-12', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '初中数学班', grade: '初一', subject: '数学', isCompetition: false } },
+      ],
+    }));
+
+    await page.goto('/yearly?year=2026');
+    await expect(page.getByText('高中竞赛 2.0h')).toBeVisible();
+    await expect(page.getByText('constructor 2.0h')).toBeVisible();
+    const juniorChip = page.getByText('初中数学 2.0h');
+    await expect(juniorChip).toBeVisible();
+    // 日间模式下亮色初中芯片文字为深色（rgb(26, 26, 26)）而非低对比度白色
+    const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark'));
+    if (!isDark) {
+      await expect(juniorChip).toHaveCSS('color', 'rgb(26, 26, 26)');
+    }
+  });
+
+  test('未知受保护路由重定向回周课表而非空白内容', async ({ authenticatedPage: page }) => {
+    await page.goto('/definitely-not-a-real-route');
+    await expect(page).toHaveURL(/\/(\?|$)/);
+    await expect(page.getByRole('button', { name: '本周' })).toBeVisible();
+  });
+});

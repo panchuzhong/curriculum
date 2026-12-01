@@ -60,6 +60,17 @@ describe('未捕获异常的兜底处理', () => {
     expect(res.body).toEqual({ error: 'Internal server error' });
   });
 
+  it('响应头已发送时委托给 Express 默认错误处理，不重复写头', () => {
+    const err = new Error('after headers');
+    const req = {};
+    const status = vi.fn();
+    const res = { headersSent: true, status };
+    const next = vi.fn();
+    errorHandler(err, req, res, next);
+    expect(next).toHaveBeenCalledWith(err);
+    expect(status).not.toHaveBeenCalled();
+  });
+
   // 兜底处理器只管「路由没自己处理的异常」那一半。另一半——路由自己写出来的
   // 4xx/5xx——由这条扫源码盯住：客户端每个 catch 都是 toast(e.message || '…')，
   // 而 api.js 把服务端的 error 字段取出来当 message，所以漏了 error 的错误响应

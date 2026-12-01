@@ -96,18 +96,28 @@ npm ci
 cp .env.example .env
 ```
 
-编辑 `.env`：
+编辑 `.env`（systemd `EnvironmentFile` 不支持行尾 `#` 注释，注释须单独成行）：
 
 ```env
-PORT=8443                              # 服务端口（默认 8443）
-HOST=127.0.0.1                         # 监听地址（默认仅本地，外网访问设为 0.0.0.0）
-JWT_SECRET=<32位以上随机字符串>          # JWT 密钥，必须至少 32 字符，不能使用示例值
-JWT_EXPIRES_IN=7d                      # JWT 有效期（默认 7 天）
-ALLOW_REGISTRATION=true                # 首次启动设为 true，注册后自动关闭
-DB_PATH=./data/data.db                 # 数据库路径
-PUPPETEER_EXECUTABLE_PATH=             # Chromium 路径（服务器部署时填写）
-TZ=Asia/Shanghai                       # 服务器时区（影响 range=today 等日期计算）
+# 服务端口（默认 8443）
+PORT=8443
+# 监听地址（默认仅本地，外网直接访问设为 0.0.0.0）
+HOST=127.0.0.1
+# JWT 密钥，必须至少 32 字符，不能使用示例值
+JWT_SECRET=<32位以上随机字符串>
+# JWT 有效期（默认 7 天）
+JWT_EXPIRES_IN=7d
+# 首次启动设为 true，注册后自动关闭
+ALLOW_REGISTRATION=true
+# 数据库路径
+DB_PATH=./data/data.db
+# Chromium 路径（服务器部署时填写，详见下方服务器依赖）
+PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+# 服务器时区（影响 range=today 等日期计算）
+TZ=Asia/Shanghai
 ```
+
+其余可选变量（`PUPPETEER_NO_SANDBOX`、`REPORT_CACHE_TTL_MS`、`REPORT_CACHE_MAX_SIZE`、`BASE`、`AMAP_KEY`）见 `.env.example`。
 
 可用 `openssl rand -hex 32` 生成固定的 `JWT_SECRET`，写入 `.env` 后保持不变。
 
@@ -151,7 +161,7 @@ npm test
 npx playwright test
 ```
 
-Playwright 端到端测试会启动本地开发服务，并默认使用 `data/e2e.db` 准备测试账号和稳定种子数据；也可以通过 `DB_PATH=... npx playwright test` 指定独立测试库。
+Playwright 端到端测试会启动本地开发服务，并默认使用 `data/e2e.db` 准备测试账号和稳定种子数据；也可以通过 `DB_PATH=... npx playwright test` 指定独立测试库（为防止误操作生产库，路径中须包含 `e2e`）。
 
 ### 服务器依赖（Ubuntu）
 
@@ -540,6 +550,7 @@ GET /api/schedules/summary?start=2026-05-01&end=2026-05-31
 new_curriculum/
 ├── server/
 │   ├── index.js                  # Express 入口，注册所有路由
+│   ├── error-handler.js          # 统一 JSON 异常处理中间件
 │   ├── db/
 │   │   ├── schema.js             # Drizzle ORM 表定义
 │   │   ├── index.js              # DB 连接、建表、迁移
@@ -562,6 +573,8 @@ new_curriculum/
 │   ├── validations/              # express-validator 校验规则
 │   │   ├── handle.js             # 统一校验结果中间件
 │   │   ├── dates.js              # 日期/时间校验工具
+│   │   ├── numbers.js            # 数值与整数边界校验工具
+│   │   ├── single-values.js      # 标量字段防数组校验
 │   │   ├── auth.js               # 认证校验
 │   │   ├── classes.js            # 班级校验
 │   │   ├── students.js           # 学生校验
@@ -571,6 +584,8 @@ new_curriculum/
 │   │   └── pricing-tiers.js      # 定价阶梯校验
 │   ├── __tests__/                # vitest 集成测试（supertest HTTP 测试 + 单元测试）
 │   └── services/
+│       ├── api-keys.js           # API Key SHA-256 摘要与掩码
+│       ├── holiday-calendar.js   # 教师节假日日历统一规则
 │       ├── holidays.js           # 节假日数据与查询
 │       ├── holidays-data.js      # 内置节假日数据（2025-2026，仅已发布年份）
 │       ├── browser.js            # Puppeteer 浏览器单例（复用）
@@ -599,6 +614,8 @@ new_curriculum/
 │   ├── settings/                 # 设置（节假日、学科、API Key）
 │   └── utils/                    # 颜色、常量、日期、节假日、排课、跨视图导航、下载工具
 ├── tests/                        # Playwright E2E 测试
+├── deploy/
+│   └── nginx-locations.conf      # Nginx 反向代理 location 配置示例
 ├── scripts/
 │   ├── release.sh                # 构建打包脚本
 │   └── user-manage.sh            # 用户管理脚本

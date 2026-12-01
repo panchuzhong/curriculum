@@ -47,4 +47,15 @@ describe('planMonthlyCapture', () => {
     expect(padGapPx / plan.captureScale).toBeCloseTo(4);
     expect(plan.gapPx / plan.captureScale).toBeCloseTo(24);
   });
+
+  it('带总宽度时限制 7 个月合图总像素面积，同时保持 3 个月 4 倍清晰度', () => {
+    const three = planMonthlyCapture(Array(3).fill(1053), { totalWidth: 1164 });
+    expect(three.outScale).toBe(1);
+    expect(three.captureScale).toBe(4);
+
+    const seven = planMonthlyCapture(Array(7).fill(1053), { totalWidth: 1164 });
+    expect(seven.outScale).toBeLessThan(1);
+    const totalCssH = 7 * 1053 + 6 * 4;
+    expect(1164 * seven.captureScale * totalCssH * seven.captureScale).toBeLessThanOrEqual(1.2e8 + 1e4);
+  });
 });

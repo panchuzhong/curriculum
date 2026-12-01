@@ -21,7 +21,7 @@ function monthDiff(sy, sm, ey, em) {
 
 export default function ExportDialog({ view = 'week', defaultStart, defaultEnd, defaultYear, defaultMonth, onClose, onExportPNG, onExportCSV }) {
   const dialogRef = useRef(null);
-  useDialogFocusTrap(dialogRef);
+  useDialogFocusTrap(dialogRef, true, onClose);
   const backdrop = useBackdropClose(onClose);
 
   const today = todayStr();

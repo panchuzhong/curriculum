@@ -2,6 +2,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import dotenv from 'dotenv';
 import { readFileSync } from 'fs';
 import { randomUUID } from 'node:crypto';
 
@@ -38,10 +39,9 @@ let prunedStaleRows = false;
 
 function getJwtSecret() {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
-  const env = readFileSync('.env', 'utf-8');
-  const match = env.match(/^JWT_SECRET=(.+)$/m);
-  if (!match?.[1]) throw new Error('JWT_SECRET is required for E2E auth');
-  return match[1].trim();
+  const parsed = dotenv.parse(readFileSync('.env', 'utf-8'));
+  if (!parsed.JWT_SECRET) throw new Error('JWT_SECRET is required for E2E auth');
+  return parsed.JWT_SECRET.trim();
 }
 
 export function ensureTestUser() {
@@ -206,7 +206,7 @@ function ensureSeedData(db: Database.Database, teacherId: number) {
   }
 
   const monday = getCurrentMonday();
-  const dates = [toDateString(monday), toDateString(addDays(monday, 2)), '2026-05-13'];
+  const dates = [...new Set([toDateString(monday), toDateString(addDays(monday, 2)), toDateString(today), '2026-05-13'])];
   for (const date of dates) {
     const existing = db.prepare(
       'SELECT id FROM schedules WHERE class_id = ? AND date = ? AND start_time = ? AND end_time = ?'

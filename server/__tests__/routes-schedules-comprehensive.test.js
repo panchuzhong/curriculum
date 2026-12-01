@@ -497,12 +497,13 @@ describe('PUT /api/schedules/:id — change classId', () => {
   it('rejects classId of other teacher', async () => {
     const { body: { id } } = await request(app).post('/api/schedules').set(auth(token))
       .send({ classId, date: '2026-05-04', startTime: '09:00', endTime: '10:00' });
-    const { token: token2 } = await makeUser(drizzleDb, 'user2');
+    const user2 = await makeUser(drizzleDb, 'user2');
     const { classes } = await import('../db/schema.js');
-    // Create class owned by user2 — but we need a classId that exists but belongs to other teacher
-    // Since we can't easily insert for another teacher with auth, test with a nonexistent class
+    const otherCls = drizzleDb.insert(classes).values({
+      teacherId: user2.id, name: '他师班级', grade: '高一', subject: '数学', studentCount: 1, unitPrice: 100,
+    }).run();
     const res = await request(app).put(`/api/schedules/${id}`).set(auth(token))
-      .send({ classId: 99999 });
+      .send({ classId: Number(otherCls.lastInsertRowid) });
     expect(res.status).toBe(403);
   });
 
@@ -540,9 +541,20 @@ describe('GET /api/schedules/conflicts — edge cases', () => {
   });
 
   it('clamps limit to 100 max', async () => {
-    const res = await request(app).get('/api/schedules/conflicts?limit=9999').set(auth(token));
+    const { classes, schedules } = await import('../db/schema.js');
+    const r2 = drizzleDb.insert(classes).values({
+      teacherId, name: '物理班', grade: '高一', subject: '物理', studentCount: 3, unitPrice: 120,
+    }).run();
+    const classId2 = Number(r2.lastInsertRowid);
+    const startMs = Date.UTC(2026, 0, 1);
+    for (let i = 0; i < 105; i++) {
+      const d = new Date(startMs + i * 86400000).toISOString().slice(0, 10);
+      drizzleDb.insert(schedules).values({ classId, date: d, startTime: '09:00', endTime: '11:00', durationBilling: 120 }).run();
+      drizzleDb.insert(schedules).values({ classId: classId2, date: d, startTime: '10:00', endTime: '12:00', durationBilling: 120 }).run();
+    }
+    const res = await request(app).get('/api/schedules/conflicts?start=2026-01-01&end=2026-12-31&limit=9999').set(auth(token));
     expect(res.status).toBe(200);
-    expect(res.body.total).toBeLessThanOrEqual(100);
+    expect(res.body.total).toBe(100);
   });
 
   it('excludes deleted classes from conflict detection', async () => {
@@ -610,10 +622,22 @@ describe('DELETE /api/schedules/batch validation', () => {
   });
 
   it('accepts date-range mode without classId (all classes)', async () => {
+    const { drizzleDb: bDb } = await import('../db/index.js');
+    const { classes } = await import('../db/schema.js');
+    const cls1 = bDb.select().from(classes).where(eq(classes.id, bClassId)).get();
+    const r2 = bDb.insert(classes).values({
+      teacherId: cls1.teacherId, name: '验证班2', grade: '高三', subject: '化学', studentCount: 2, unitPrice: 150,
+    }).run();
+    const bClassId2 = Number(r2.lastInsertRowid);
+    await request(bApp).post('/api/schedules').set(auth(bToken))
+      .send({ classId: bClassId, date: '2026-06-01', startTime: '09:00', endTime: '10:00' });
+    await request(bApp).post('/api/schedules').set(auth(bToken))
+      .send({ classId: bClassId2, date: '2026-06-02', startTime: '09:00', endTime: '10:00' });
+
     const res = await request(bApp).delete('/api/schedules/batch').set(auth(bToken))
       .send({ start: '2026-01-01', end: '2026-12-31' });
     expect(res.status).toBe(200);
-    expect(res.body.count).toBeGreaterThanOrEqual(0);
+    expect(res.body.count).toBe(2);
   });
 });
 

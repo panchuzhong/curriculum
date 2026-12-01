@@ -2511,4 +2511,57 @@ describe('PUT /api/schedules/batch — dayShift', () => {
       }),
     }));
   });
+
+  it('dayShift 把课挪进紧邻的另一个学期时同样返回 400（不能因为目标日仍在某学期内就放行）', async () => {
+    await addSpringSemester(); // 2026-03-01 ~ 2026-07-15
+    const { semesters } = await import('../db/schema.js');
+    drizzleDb.insert(semesters).values({
+      teacherId, name: '2026暑假', type: 'summer', startDate: '2026-07-15', endDate: '2026-08-31',
+    }).run();
+    await seedDates(['2026-07-10']); // 在春季学期内
+
+    const res = await putBatch({ fromDate: '2026-07-01', updates: { dayShift: 7 } }); // 目标 2026-07-17 落入暑假
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('挪出学期');
+    expect(await listDates('2026-07-01', '2026-07-31')).toEqual(['2026-07-10']);
+  });
+
+  it('GET /summary 与 GET /export 中历史定价 discountAmount 为 null 时不继承班级当前优惠', async () => {
+    const { classes, classPricing } = await import('../db/schema.js');
+    const { eq } = await import('drizzle-orm');
+    // 班级最新定价带 100 元优惠，但历史定价记录 discountAmount 为 null（无优惠）
+    drizzleDb.update(classes).set({ studentCount: 2, unitPrice: 300, discountAmount: 100 }).where(eq(classes.id, classId)).run();
+    drizzleDb.insert(classPricing).values([
+      { classId, studentCount: 2, unitPrice: 300, discountAmount: null, effectiveFrom: '2026-01-01' },
+      { classId, studentCount: 2, unitPrice: 300, discountAmount: 100, effectiveFrom: '2026-06-01' },
+    ]).run();
+    await seedDates(['2026-05-10'], '09:00', '11:00'); // 2 小时，应命中 2026-01-01（无优惠：2 * 300 * 2 = 1200）
+
+    const summary = await request(app).get('/api/schedules/summary?start=2026-05-01&end=2026-05-31').set(auth(token));
+    expect(summary.status).toBe(200);
+    expect(summary.body.revenue).toBe(1200);
+
+    const csv = await request(app).get('/api/schedules/export?start=2026-05-01&end=2026-05-31&format=csv').set(auth(token));
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain('"300","2","0"');
+    expect(csv.text).not.toContain('"300","2","100"');
+  });
+
+  it('DELETE /batch 匹配 0 条排课时不写 BATCH_DELETE 审计日志', async () => {
+    const { logAudit } = await import('../services/audit.js');
+    logAudit.mockClear();
+
+    const res = await request(app).delete('/api/schedules/batch').set(auth(token))
+      .send({ classId, start: '2026-05-01', end: '2026-05-31' });
+    expect(res.status).toBe(200);
+    expect(res.body.count).toBe(0);
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+
+  it('GET /free-slots 跨越夏令时切换日（1949-05-01）时不丢掉结束日', async () => {
+    const res = await request(app).get('/api/schedules/free-slots?start=1949-04-30&end=1949-05-02').set(auth(token));
+    expect(res.status).toBe(200);
+    expect(res.body.map(d => d.date)).toEqual(['1949-04-30', '1949-05-01', '1949-05-02']);
+  });
 });

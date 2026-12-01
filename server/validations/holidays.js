@@ -11,14 +11,14 @@ export const validateCreateHoliday = [
   singleValues(['type']),
   body('date').custom(v => { if (!isValidDate(v)) throw new Error(`日期格式须为有效的 YYYY-MM-DD${DATE_RANGE_SUFFIX}`); return true; }),
   body('type').isIn(VALID_TYPES).withMessage('类型须为 holiday 或 workday'),
-  body('name').isString().withMessage('名称不能为空').bail().trim().notEmpty().withMessage('名称不能为空').isLength({ max: 100 }).withMessage('名称不能为空'),
+  body('name').isString().withMessage('名称不能为空').bail().trim().notEmpty().withMessage('名称不能为空').isLength({ max: 100 }).withMessage('名称最多100个字符'),
 ];
 
 export const validateUpdateHoliday = [
   singleValues(['type']),
   body('date').optional().custom(v => { if (!isValidDate(v)) throw new Error(`日期格式须为有效的 YYYY-MM-DD${DATE_RANGE_SUFFIX}`); return true; }),
   body('type').optional().isIn(VALID_TYPES).withMessage('类型须为 holiday 或 workday'),
-  body('name').optional().isString().withMessage('名称不能为空').bail().trim().notEmpty().withMessage('名称不能为空').isLength({ max: 100 }).withMessage('名称不能为空'),
+  body('name').optional().isString().withMessage('名称不能为空').bail().trim().notEmpty().withMessage('名称不能为空').isLength({ max: 100 }).withMessage('名称最多100个字符'),
 ];
 
 export const validateBatchHolidays = [

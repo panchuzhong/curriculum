@@ -85,6 +85,7 @@ export default function App() {
                     <Route path="/semesters" element={<SemesterManager />} />
                     <Route path="/reports" element={<Reports />} />
                     <Route path="/settings" element={<Settings />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
                   </Routes>
                 </Layout>
               </PrivateRoute>

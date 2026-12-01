@@ -36,7 +36,7 @@ router.post('/', validateCreateTier, handle, (req, res) => {
         teacherId: req.teacherId, minStudents, maxStudents, pricePerStudentPerHour,
       }).run();
       created = drizzleDb.select().from(pricingTiers).where(eq(pricingTiers.id, Number(result.lastInsertRowid))).get();
-    })();
+    }).immediate();
   } catch (e) {
     if (e.status === 409) return res.status(409).json({ error: '已存在人数区间重叠的定价阶梯' });
     throw e;
@@ -47,19 +47,18 @@ router.post('/', validateCreateTier, handle, (req, res) => {
 
 router.put('/:id', validateUpdateTier, handle, (req, res) => {
   const { id } = req.params;
-  const existing = drizzleDb.select().from(pricingTiers)
-    .where(and(eq(pricingTiers.id, +id), eq(pricingTiers.teacherId, req.teacherId))).get();
-  if (!existing) return res.status(404).json({ error: 'Not found' });
   const allowed = ['minStudents', 'maxStudents', 'pricePerStudentPerHour'];
   const safeUpdates = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
   if (Object.keys(safeUpdates).length === 0) return res.status(400).json({ error: 'No valid fields' });
-  // Cross-field validation using stored record as fallback
-  const newMin = safeUpdates.minStudents ?? existing.minStudents;
-  const newMax = safeUpdates.maxStudents ?? existing.maxStudents;
-  if (newMax < newMin) return res.status(400).json({ error: '最大人数须不小于最小人数' });
-  // Check for overlapping ranges (excluding current), atomically with update
+  let existing, updated;
   try {
     db.transaction(() => {
+      existing = drizzleDb.select().from(pricingTiers)
+        .where(and(eq(pricingTiers.id, +id), eq(pricingTiers.teacherId, req.teacherId))).get();
+      if (!existing) { const err = new Error('Not found'); err.status = 404; throw err; }
+      const newMin = safeUpdates.minStudents ?? existing.minStudents;
+      const newMax = safeUpdates.maxStudents ?? existing.maxStudents;
+      if (newMax < newMin) { const err = new Error('最大人数须不小于最小人数'); err.status = 400; throw err; }
       const allTiers = drizzleDb.select().from(pricingTiers)
         .where(eq(pricingTiers.teacherId, req.teacherId)).all();
       const overlaps = allTiers.some(t => t.id !== +id && newMin <= t.maxStudents && newMax >= t.minStudents);
@@ -69,12 +68,14 @@ router.put('/:id', validateUpdateTier, handle, (req, res) => {
         throw err;
       }
       drizzleDb.update(pricingTiers).set(safeUpdates).where(eq(pricingTiers.id, +id)).run();
-    })();
+      updated = drizzleDb.select().from(pricingTiers).where(eq(pricingTiers.id, +id)).get();
+    }).immediate();
   } catch (e) {
+    if (e.status === 404) return res.status(404).json({ error: e.message });
+    if (e.status === 400) return res.status(400).json({ error: e.message });
     if (e.status === 409) return res.status(409).json({ error: '已存在人数区间重叠的定价阶梯' });
     throw e;
   }
-  const updated = drizzleDb.select().from(pricingTiers).where(eq(pricingTiers.id, +id)).get();
   logAudit({ teacherId: req.teacherId, action: 'UPDATE', tableName: 'pricing_tiers', recordId: +id, before: existing, after: safeUpdates });
   res.json(updated);
 });

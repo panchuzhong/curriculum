@@ -29,11 +29,12 @@ export async function getBrowser() {
     if (browserPromise === pending) browserPromise = null;
     else if (browserPromise) return browserPromise;
   }
-  browserPromise = launchBrowser().catch(err => {
-    browserPromise = null;
+  const next = launchBrowser().catch(err => {
+    if (browserPromise === next) browserPromise = null;
     throw err;
   });
-  return browserPromise;
+  browserPromise = next;
+  return next;
 }
 
 export async function closeBrowser() {

@@ -216,7 +216,11 @@ export default function useWeekNavigation({ searchParams, setSearchParams }) {
       return;
     }
     const days = daysBetween(centerRef.current, newWeekStart);
-    if (days === 0) return;
+    if (days === 0) {
+      setViewDate('week', newWeekStart);
+      if (!isInteractingRef.current) snapToOffset(INITIAL_OFFSET);
+      return;
+    }
     setViewDate('week', newWeekStart);
 
     if (Math.abs(days) <= BUFFER) {
@@ -258,6 +262,7 @@ export default function useWeekNavigation({ searchParams, setSearchParams }) {
     if (dayOffset === 0) {
       targetRef.current = centerRef.current;
       queuedTargetRef.current = null;
+      snapToOffset(INITIAL_OFFSET);
       return;
     }
     // 滑动是按天拖的，越过边界就停在范围内最后一天，而不是整个手势弹回原处：

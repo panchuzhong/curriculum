@@ -135,16 +135,20 @@ test.describe('跨视图键盘导航', () => {
 
 test.describe('Home键快捷方式', () => {
   test('周视图按Home键回到本周', async ({ authenticatedPage: page }) => {
-    await page.goto('/?date=2026-12-25');
+    await page.goto(`/?date=${todayYear() + 1}-06-15`);
+    await expect(page.getByText('今天')).toHaveCount(0);
     await page.keyboard.press('Home');
     // Should be at today's week
     await expect(page.getByText('今天')).toBeVisible();
   });
 
   test('月视图按Home键回到本月', async ({ authenticatedPage: page }) => {
-    await page.goto('/monthly?year=2026&month=11');
-    await page.keyboard.press('Home');
     const now = new Date();
+    const otherMonth = (now.getMonth() + 6) % 12;
+    const otherYear = now.getFullYear() + 1;
+    await page.goto(`/monthly?year=${otherYear}&month=${otherMonth}`);
+    await expect(page.getByRole('heading', { name: `${otherYear}年${otherMonth + 1}月` })).toBeVisible();
+    await page.keyboard.press('Home');
     const expectedMonth = `${now.getFullYear()}年${now.getMonth() + 1}月`;
     await expect(page.getByRole('heading', { name: expectedMonth })).toBeVisible();
   });
@@ -423,9 +427,12 @@ test.describe('非周一weekStart完整循环保留', () => {
 
 test.describe('Home键重置后跨视图导航', () => {
   test('月视图Home后ArrowUp应回到今天所在的周', async ({ authenticatedPage: page }) => {
-    // Use August as a date far from any possible today
-    await page.goto('/monthly?year=2026&month=7');
-    await expect(page.getByRole('heading', { name: '2026年8月' })).toBeVisible();
+    // Use a month far from today regardless of the calendar date
+    const now = new Date();
+    const otherYear = now.getFullYear() - 1;
+    const otherMonth = (now.getMonth() + 6) % 12;
+    await page.goto(`/monthly?year=${otherYear}&month=${otherMonth}`);
+    await expect(page.getByRole('heading', { name: `${otherYear}年${otherMonth + 1}月` })).toBeVisible();
 
     // Home → today's month
     await page.keyboard.press('Home');

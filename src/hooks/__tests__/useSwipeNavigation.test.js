@@ -61,4 +61,30 @@ describe('useSwipeNavigation', () => {
     await sleep(1500);
     expect(settled.filter(d => d !== 0)).toEqual([]);
   });
+
+  it('a tap interrupting mid-cell momentum eases cleanly to an integer cell instead of stranding mid-column', async () => {
+    const listeners = {};
+    const style = { props: {}, setProperty(k, v) { this.props[k] = v; }, getPropertyValue(k) { return this.props[k] || ''; } };
+    const el = { style, offsetWidth: 700, addEventListener: (n, f) => { listeners[n] = f; }, removeEventListener() {} };
+    const settled = [];
+    globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 16);
+    globalThis.cancelAnimationFrame = clearTimeout;
+    useSwipeNavigation({
+      gridRef: { current: el }, visibleDaysRef: { current: 7 },
+      // Simulate real useWeekNavigation: dayOffset === 0 snaps back, non-zero navigates.
+      onSettleRef: { current: (d) => { settled.push(d); } },
+      isInteractingRef: { current: false },
+      constants: { TOTAL_COLS: 21, BUFFER: 7, INITIAL_OFFSET },
+    });
+
+    // Place grid mid-column (0.4 cells forward) as if momentum was interrupted by a tap.
+    const CELL_PCT = 100 / 21;
+    style.setProperty('--day-offset', `${INITIAL_OFFSET - 0.4 * CELL_PCT}%`);
+    listeners.touchstart(T(1, 200));
+    listeners.touchend({ touches: [] }); // tap without moving (!locked)
+    await sleep(300);
+
+    expect(settled).toEqual([0]);
+    expect(parseFloat(style.getPropertyValue('--day-offset'))).toBeCloseTo(INITIAL_OFFSET, 5);
+  });
 });

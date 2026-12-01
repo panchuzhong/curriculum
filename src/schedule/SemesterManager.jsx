@@ -193,6 +193,7 @@ export default function SemesterManager() {
     setSaving(true);
     try {
       await api.deleteSemester(id);
+      if (editor && editor !== 'new' && editor.id === id) setEditor(null);
       reload();
     } catch (e) { toast(e.message || '删除失败'); }
     finally { setSaving(false); }

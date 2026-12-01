@@ -75,6 +75,7 @@ describe('getSubjectColor', () => {
     const cls = getClassColor({ subject: '物理', grade: '高二' }, false);
     // Both should use hue 122 for 物理
     expect(subject).toMatch(/^hsl\(122,/);
+    expect(cls).toMatch(/^hsl\(122,/);
   });
 });
 

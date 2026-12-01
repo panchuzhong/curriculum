@@ -52,8 +52,7 @@ export default function PricingManager({ classId, onChanged }) {
 
   function refreshAfterWrite() {
     setChanged(true);
-    onChanged?.();
-    return reload();
+    return Promise.all([reload(), onChanged?.()]);
   }
 
   async function handleSave() {
@@ -63,6 +62,7 @@ export default function PricingManager({ classId, onChanged }) {
     // min/max 只把越界值标成 :invalid，value 照样提交。生效日期被左移成 0261 之后，
     // 这条定价会排到历史最前面，而且在界面上修不回来。
     if (!isUsableDate(form.effectiveFrom)) { toast(DATE_INVALID_HINT); return; }
+    if (form.studentCount === '' || form.unitPrice === '') { toast('请填写学生人数和单价'); return; }
     setSaving(true);
     try {
       const data = {
@@ -106,6 +106,7 @@ export default function PricingManager({ classId, onChanged }) {
       setSaving(false);
       return;
     }
+    if (editId === r.id) cancelForm();
     toast('定价已删除', 'success');
     await refreshAfterWrite();
     setSaving(false);

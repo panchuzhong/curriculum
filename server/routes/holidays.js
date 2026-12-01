@@ -59,30 +59,31 @@ router.post('/', validateCreateHoliday, handle, (req, res) => {
 // Update a holiday
 router.put('/:id', validateUpdateHoliday, handle, (req, res) => {
   const { id } = req.params;
-  const existing = drizzleDb.select().from(holidays)
-    .where(and(eq(holidays.id, +id), eq(holidays.teacherId, req.teacherId))).get();
-  if (!existing) return res.status(404).json({ error: 'Not found' });
-
   const allowed = ['date', 'type', 'name'];
   const safeUpdates = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
   if (Object.keys(safeUpdates).length === 0) return res.status(400).json({ error: 'No valid fields' });
 
-  // Dup check and update in one IMMEDIATE transaction (same cross-process
-  // reasoning as the create route).
+  // Read, dup check, and update in one IMMEDIATE transaction so concurrent
+  // updates across processes cannot skip the duplicate check on a stale date.
+  let existing, updated;
   try {
     db.transaction(() => {
+      existing = drizzleDb.select().from(holidays)
+        .where(and(eq(holidays.id, +id), eq(holidays.teacherId, req.teacherId))).get();
+      if (!existing) { const err = new Error('Not found'); err.status = 404; throw err; }
       if (safeUpdates.date && safeUpdates.date !== existing.date) {
         const dup = drizzleDb.select().from(holidays)
           .where(and(eq(holidays.teacherId, req.teacherId), eq(holidays.date, safeUpdates.date))).get();
         if (dup) throw new Error('DUPLICATE_DATE');
       }
       drizzleDb.update(holidays).set(safeUpdates).where(eq(holidays.id, +id)).run();
+      updated = drizzleDb.select().from(holidays).where(eq(holidays.id, +id)).get();
     }).immediate();
   } catch (e) {
+    if (e.status === 404) return res.status(404).json({ error: e.message });
     if (e.message === 'DUPLICATE_DATE') return res.status(409).json({ error: '该日期已有记录' });
     throw e;
   }
-  const updated = drizzleDb.select().from(holidays).where(eq(holidays.id, +id)).get();
   logAudit({ teacherId: req.teacherId, action: 'UPDATE', tableName: 'holidays', recordId: +id, before: existing, after: updated });
   res.json(updated);
 });
@@ -119,7 +120,7 @@ router.post('/batch', validateBatchHolidays, handle, (req, res) => {
         skipped++;
       }
     }
-  })();
+  }).immediate();
   if (count > 0) {
     logAudit({ teacherId: req.teacherId, action: 'BATCH_CREATE', tableName: 'holidays', after: { count } });
   }

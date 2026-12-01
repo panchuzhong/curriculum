@@ -612,13 +612,14 @@ describe('还原时的日期校验', () => {
   // 出生日期不参与区间查询，所以不卡上下限，只拦日历上站不住的值；
   // 而且只清这一个字段，不因此丢掉整个学生
   it.each([
-    ['乱码', 'nope', true],
-    ['日历上不存在', '2026-02-31', true],
-    ['越界但合法的旧值', '0261-01-01', false],
-    ['越界的年份', '1850', false],
-    ['只写年份', '2010', false],
-    ['留空', null, false],
-  ])('students.birthDate %s', async (_label, birthDate, cleared) => {
+    ['乱码', 'nope', true, null],
+    ['日历上不存在', '2026-02-31', true, null],
+    ['越界但合法的旧值', '0261-01-01', false, '0261-01-01'],
+    ['越界的年份', '1850', false, '1850'],
+    ['只写年份', '2010', false, '2010'],
+    ['数字年份（不能存成 1990.0）', 1990, false, '1990'],
+    ['留空', null, false, null],
+  ])('students.birthDate %s', async (_label, birthDate, cleared, expectedStored) => {
     const res = await request(app).post('/api/backup/restore').set(auth(token)).send(baseBackup({
       students: [{ id: 1, name: 'A', birthDate }],
     }));
@@ -629,7 +630,7 @@ describe('还原时的日期校验', () => {
     expect(res.body.skipped).toBeUndefined();
 
     const exported = (await request(app).get('/api/backup').set(auth(token))).body;
-    expect(exported.students[0].birthDate).toBe(cleared ? null : (birthDate ?? null));
+    expect(exported.students[0].birthDate).toBe(expectedStored);
   });
 
   // classId 没命中的行如果流到插入，classIdMap.get() 给出 undefined，而 class_id 是

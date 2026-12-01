@@ -1,4 +1,7 @@
-import { test, expect } from './auth';
+import { test, expect, ensureTestUser } from './auth';
+import Database from 'better-sqlite3';
+
+const E2E_DB_PATH = process.env.DB_PATH || './data/e2e.db';
 
 test.describe('设置页面', () => {
   test.use({ baseURL: 'http://127.0.0.1:5174' });
@@ -29,13 +32,40 @@ test.describe('设置页面', () => {
   });
 
   test('显示节假日列表', async ({ authenticatedPage: page }) => {
-    await page.goto('/settings');
-    // 只搜「节假日」「调休上班」会命中区块顶部那句说明文案
-    //（「管理节假日和调休上班日。批量排课时会自动排除节假日…」），
-    // 列表本身一条都没被断言——把整个列表删掉用例照样绿。这里看真实的行。
-    const rows = page.locator('div.max-h-60 > div');
-    await expect(rows.first()).toBeVisible();
-    await expect(rows.first()).toContainText(String(new Date().getFullYear()));
+    const teacherId = ensureTestUser();
+    const year = new Date().getFullYear();
+    const date = `${year}-05-01`;
+    const db = new Database(E2E_DB_PATH);
+    let inserted = false;
+    try {
+      const existing = db.prepare('SELECT id FROM holidays WHERE teacher_id = ? AND date = ?').get(teacherId, date);
+      if (!existing) {
+        db.prepare('INSERT INTO holidays (teacher_id, date, type, name) VALUES (?, ?, ?, ?)')
+          .run(teacherId, date, 'holiday', 'E2E节假日列表');
+        inserted = true;
+      }
+    } finally {
+      db.close();
+    }
+    try {
+      await page.goto('/settings');
+      // 只搜「节假日」「调休上班」会命中区块顶部那句说明文案
+      //（「管理节假日和调休上班日。批量排课时会自动排除节假日…」），
+      // 列表本身一条都没被断言——把整个列表删掉用例照样绿。这里看真实的行。
+      const rows = page.locator('div.max-h-60 > div');
+      await expect(rows.first()).toBeVisible();
+      await expect(rows.first()).toContainText(String(year));
+    } finally {
+      if (inserted) {
+        const cleanupDb = new Database(E2E_DB_PATH);
+        try {
+          cleanupDb.prepare('DELETE FROM holidays WHERE teacher_id = ? AND date = ? AND name = ?')
+            .run(teacherId, date, 'E2E节假日列表');
+        } finally {
+          cleanupDb.close();
+        }
+      }
+    }
   });
 
   test('显示修改密码区', async ({ authenticatedPage: page }) => {

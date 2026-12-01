@@ -192,7 +192,7 @@ export default function MonthlySchedule() {
           <p role="alert" className="mb-3 text-red-500">课表加载失败：{loadError}</p>
           <button onClick={reload} className={navBtn}>重试</button>
         </div>
-      ) : <div key={animKey} aria-busy={loading} className={`flex-1 min-h-0 flex flex-col ${animDir.current > 0 ? 'slide-in-right' : 'slide-in-left'}`}>
+      ) : <div key={animKey} aria-busy={loading} className={`flex-1 min-h-0 flex flex-col ${animDir.current > 0 ? 'slide-in-right' : animDir.current < 0 ? 'slide-in-left' : ''}`}>
       <div className="grid grid-cols-7 gap-0.5 sm:gap-1 flex-1 min-h-0"
         style={{ gridTemplateRows: `auto repeat(${dayRows}, 1fr)` }}>
         {['一','二','三','四','五','六','日'].map(d => (

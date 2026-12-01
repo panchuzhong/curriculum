@@ -23,7 +23,7 @@ export function getGradeLevel(cat) {
 }
 
 export function groupByGrade(entries) {
-  const grouped = {};
+  const grouped = Object.create(null);
   entries.forEach(([cat, h]) => {
     const level = getGradeLevel(cat);
     if (!grouped[level]) grouped[level] = { hours: 0, dominantCat: cat, dominantH: 0 };
@@ -41,7 +41,13 @@ export function groupByGrade(entries) {
 export const FALLBACK_COLOR = 'hsl(0, 0%, 50%)';
 
 export function resolveColor(label, dominantCategory, dark) {
-  return getCategoryColor(label, dark) || getCategoryColor(dominantCategory, dark) || FALLBACK_COLOR;
+  return getCategoryColor(label, dark) || (dominantCategory && getCategoryColor(dominantCategory, dark)) || FALLBACK_COLOR;
+}
+
+export function resolveTextColor(color, dark) {
+  if (dark) return '#fff';
+  const match = typeof color === 'string' && color.match(/,\s*(\d+(?:\.\d+)?)%\)$/);
+  return match && Number(match[1]) >= 55 ? '#1a1a1a' : '#fff';
 }
 
 // 和 src/utils/date.js 的同名函数保持一致（由 data-consistency 测试钉着）：
@@ -79,13 +85,14 @@ function renderYearHtml(schedulesWithClasses, year, { theme }) {
   const byMonth = {};
   for (let m = 0; m < 12; m++) byMonth[m] = { dates: new Set(), schedules: [] };
   schedulesWithClasses.forEach(s => {
-    const m = parseInt(s.date.split('-')[1]) - 1;
+    const m = parseInt(s.date.split('-')[1], 10) - 1;
+    if (!byMonth[m]) return;
     byMonth[m].dates.add(s.date);
     byMonth[m].schedules.push(s);
   });
 
   // Year-level stats
-  const yearByCategory = {};
+  const yearByCategory = Object.create(null);
   let yearTotalHours = 0;
   const yearDates = new Set();
   schedulesWithClasses.forEach(s => {
@@ -112,7 +119,7 @@ function renderYearHtml(schedulesWithClasses, year, { theme }) {
       </div>`;
     }
 
-    const byCategory = {};
+    const byCategory = Object.create(null);
     data.schedules.forEach(s => {
       const cat = getCategory(s.class);
       if (!byCategory[cat]) byCategory[cat] = 0;
@@ -125,7 +132,8 @@ function renderYearHtml(schedulesWithClasses, year, { theme }) {
     let chipsHtml = displayEntries.map(entry => {
       const [label, h, dominantCat] = condensed ? entry : [entry[0], entry[1]];
       const color = resolveColor(label, dominantCat, isDark);
-      return `<span style="display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;background:${color};color:#fff;font-size:10px;margin-right:4px;margin-bottom:3px">${escapeHtml(label)} ${h.toFixed(1)}h</span>`;
+      const fg = resolveTextColor(color, isDark);
+      return `<span style="display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;background:${color};color:${fg};font-size:10px;margin-right:4px;margin-bottom:3px">${escapeHtml(label)} ${h.toFixed(1)}h</span>`;
     }).join('');
 
     let barHtml = displayEntries.map(entry => {

@@ -68,7 +68,7 @@ export default function Layout({ children }) {
   const [isTablet, setIsTablet] = useState(() => window.innerWidth >= 768 && window.innerWidth < 1280);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarRef = useRef(null);
-  useDialogFocusTrap(sidebarRef, isMobile && sidebarOpen);
+  useDialogFocusTrap(sidebarRef, isMobile && sidebarOpen, () => setSidebarOpen(false));
 
   useLayoutEffect(() => {
     setDarkMode(dark);
@@ -133,22 +133,31 @@ export default function Layout({ children }) {
     return w >= 768 && w < 1280 ? 'sidebarWidthTablet' : 'sidebarWidthDesktop';
   }
 
-  // Active drag's document listeners, so an unmount mid-drag can take them off
-  // (normally only onUp/onEnd remove them) and cancel the debounce write.
+  // Active drag's document listeners, so an unmount mid-drag or a fresh drag
+  // can take them off (normally only onUp/onEnd remove them) and cancel the debounce write.
   const resizeHandlersRef = useRef(null);
-  useEffect(() => () => {
+  function cleanupResize() {
     const h = resizeHandlersRef.current;
-    if (h) {
+    if (!h) return;
+    if (h.move) {
       document.removeEventListener('mousemove', h.move);
-      document.removeEventListener('mouseup', h.up);
       document.removeEventListener('touchmove', h.move);
-      document.removeEventListener('touchend', h.end);
     }
+    if (h.up) document.removeEventListener('mouseup', h.up);
+    if (h.end) {
+      document.removeEventListener('touchend', h.end);
+      document.removeEventListener('touchcancel', h.end);
+    }
+    resizeHandlersRef.current = null;
+  }
+  useEffect(() => () => {
+    cleanupResize();
     if (resizeDebounceRef.current) clearTimeout(resizeDebounceRef.current);
   }, []);
 
   function startResize(e) {
     e.preventDefault();
+    cleanupResize();
     setResizing(true);
     const startX = e.clientX;
     const startW = sidebarWidth;
@@ -166,9 +175,7 @@ export default function Layout({ children }) {
     function onUp() {
       setResizing(false);
       if (resizeDebounceRef.current) { clearTimeout(resizeDebounceRef.current); localStorage.setItem(key, lastWidthRef.current); }
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      resizeHandlersRef.current = null;
+      cleanupResize();
     }
     resizeHandlersRef.current = { move: onMove, up: onUp, end: null };
     document.addEventListener('mousemove', onMove);
@@ -176,13 +183,15 @@ export default function Layout({ children }) {
   }
 
   function startResizeTouch(e) {
-    e.preventDefault();
+    if (!e.touches.length) return;
+    cleanupResize();
     const touch = e.touches[0];
     const startX = touch.clientX;
     const startW = sidebarWidth;
     const key = sidebarStorageKey();
     lastWidthRef.current = startW;
     function onMove(e2) {
+      if (!e2.touches.length) return;
       e2.preventDefault();
       const t = e2.touches[0];
       const w = Math.max(80, Math.min(400, startW + t.clientX - startX));
@@ -196,14 +205,13 @@ export default function Layout({ children }) {
     function onEnd() {
       setResizing(false);
       if (resizeDebounceRef.current) { clearTimeout(resizeDebounceRef.current); localStorage.setItem(key, lastWidthRef.current); }
-      document.removeEventListener('touchmove', onMove);
-      document.removeEventListener('touchend', onEnd);
-      resizeHandlersRef.current = null;
+      cleanupResize();
     }
     resizeHandlersRef.current = { move: onMove, up: null, end: onEnd };
     setResizing(true);
     document.addEventListener('touchmove', onMove, { passive: false });
     document.addEventListener('touchend', onEnd);
+    document.addEventListener('touchcancel', onEnd);
   }
 
   const sidebarContent = (
@@ -235,7 +243,11 @@ export default function Layout({ children }) {
           const isSchedule = SCHEDULE_PATHS.includes(l.to);
           return (
             <Link key={l.to} to={l.to}
-              onClick={isSchedule ? (e) => { e.preventDefault(); navigate(prepareNavTarget(l.to, getCurrentPath())); } : undefined}
+              onClick={isSchedule ? (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                navigate(prepareNavTarget(l.to, getCurrentPath()));
+              } : undefined}
               className={`flex items-center gap-3 pr-3 py-2.5 rounded-xl text-sm transition-all duration-150 ${
                 active
                   ? 'pl-[9px] border-l-[3px] border-blue-500 bg-blue-50 dark:bg-blue-900/20 font-semibold text-blue-700 dark:text-blue-300'

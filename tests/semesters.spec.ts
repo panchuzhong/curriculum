@@ -122,8 +122,20 @@ test.describe('新建学期的名称校验', () => {
   // 对照：名称填了就不该再报这句，否则上面那条也可能只是"这句话一直在"。
   test('名称填好后不再报这句', async ({ authenticatedPage: page }) => {
     await page.goto('/semesters');
+    let posts = 0;
+    await page.route('**/api/semesters', route => {
+      if (route.request().method() === 'POST') {
+        posts++;
+        return route.fulfill({ status: 409, json: { error: 'simulated' } });
+      }
+      return route.continue();
+    });
+
     await page.getByRole('button', { name: '新建学期' }).click();
     await page.getByPlaceholder('如：2026春季').fill('E2E名称校验');
+    await page.getByRole('button', { name: '保存' }).click();
+
+    await expect.poll(() => posts).toBe(1);
     expect(await page.getByText('请先填写学期名称').count()).toBe(0);
   });
 });

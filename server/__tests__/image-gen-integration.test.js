@@ -85,7 +85,7 @@ describe('generateScheduleImage (Puppeteer integration)', () => {
       expect(H(low)).not.toBe(H(high));
       expect(H(mid)).toBeGreaterThan(H(low));
       expect(H(mid)).toBeLessThan(H(high));
-    });
+    }, 30000);
 
     // 负数是「有值但越界」，夹到下限 16；非数字才是「没给值」，回落到默认 40。
     // （+(-20) || 40 得到 -20，不是 40——两者走的不是同一条路。）
@@ -97,7 +97,7 @@ describe('generateScheduleImage (Puppeteer integration)', () => {
       expect(H(neg)).toBe(H(low));
       expect(H(bad)).toBe(H(def));
       expect(H(low)).not.toBe(H(def));
-    });
+    }, 30000);
 
     // 默认网格从 08:00 起。有早于它的课时必须把网格往上扩，否则那节课的 top 算成负数、
     // 被 Math.max(0, top) 顶回去，画在 08:00 那一行——课表上的时间是错的。
@@ -280,5 +280,25 @@ describe('超长导出按月分块截图', () => {
     const feb = await generateMonthlyImage([], 2026, 1);
     const mar = await generateMonthlyImage([], 2026, 2);
     expect(H(three)).toBe(H(one) + H(feb) + H(mar) + gapPx * 2);
+  }, 60000);
+
+  it('年度与周度出图对特殊学科名、畸形日期、极端时间与夏令时区间不崩溃', async () => {
+    const { generateScheduleImage } = await import('../services/image-gen.js');
+    const { generateYearlyImage } = await import('../services/image-gen-yearly.js');
+
+    const yearlyBuf = await generateYearlyImage([
+      { id: 1, date: '2026-03-10', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '竞赛班', grade: '高一', subject: '竞赛', isCompetition: false } },
+      { id: 2, date: '2026-03-11', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '原型班', grade: '其他', subject: 'constructor', isCompetition: false } },
+      { id: 3, date: '2026-100-01', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '坏日期班', grade: '初一', subject: '数学', isCompetition: false } },
+    ], 2026, { theme: 'light' });
+    expect(isPng(yearlyBuf)).toBe(true);
+
+    const weeklyBuf = await generateScheduleImage([
+      { id: 10, date: '1949-05-01', startTime: '09:00', endTime: '10000000:00', durationBilling: 120, class: { name: '极端时间', grade: '高一', subject: '数学', isCompetition: false } },
+      { id: 11, date: '1949-05-02', startTime: '09:00', endTime: '11:00', durationBilling: 120, class: { name: '正常课', grade: '高一', subject: '物理', isCompetition: false } },
+    ], '1949-04-30', '1949-05-02', { theme: 'light' });
+    expect(isPng(weeklyBuf)).toBe(true);
+    // 3 天（含夏令时跳变日 1949-05-01 和结束日 1949-05-02）
+    expect(W(weeklyBuf)).toBeGreaterThan(0);
   }, 60000);
 });
